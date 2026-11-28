@@ -124,3 +124,31 @@ describe('location and sms api', () => {
     expect(r.text).toBe('LOCKER:LOCK:1:ab');
   });
 });
+
+describe('phase 6 api', () => {
+  const ok = () => { global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ([]) }); };
+  it('admins GETs the list', async () => {
+    ok(); await api.admins();
+    const [url, opts] = global.fetch.mock.calls[0];
+    expect(url).toBe('/api/admin/admins'); expect(opts.method).toBe('GET');
+  });
+  it('createAdmin POSTs the body', async () => {
+    ok(); await api.createAdmin({ email: 'a@b.c', password: 'password1' });
+    const [url, opts] = global.fetch.mock.calls[0];
+    expect(url).toBe('/api/admin/admins'); expect(opts.method).toBe('POST');
+    expect(JSON.parse(opts.body)).toEqual({ email: 'a@b.c', password: 'password1' });
+  });
+  it('reportsSummary builds a query and omits blanks', async () => {
+    ok();
+    await api.reportsSummary({ from: '2026-01-01', to: '' });
+    await api.reportsSummary();
+    expect(global.fetch.mock.calls[0][0]).toBe('/api/admin/reports/summary?from=2026-01-01');
+    expect(global.fetch.mock.calls[1][0]).toBe('/api/admin/reports/summary');
+    expect(global.fetch.mock.calls[0][1].method).toBe('GET');
+  });
+  it('reportsEvents builds a full query', async () => {
+    ok();
+    await api.reportsEvents({ deviceId: 7, kind: 'locked', from: '2026-01-01', to: '2026-02-01' });
+    expect(global.fetch.mock.calls[0][0]).toBe('/api/admin/reports/events?deviceId=7&kind=locked&from=2026-01-01&to=2026-02-01');
+  });
+});

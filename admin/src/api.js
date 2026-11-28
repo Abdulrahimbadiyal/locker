@@ -2,6 +2,15 @@ export const rupeesToPaise = (n) => Math.round(Number(n) * 100);
 export const isValidAmount = (n) => String(n).trim() !== '' && Number.isFinite(Number(n));
 export const paiseToRupees = (n) => Number(n) / 100;
 
+const qs = (params) => {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v !== undefined && v !== null && String(v).trim() !== '') u.set(k, String(v).trim());
+  }
+  const s = u.toString();
+  return s ? `?${s}` : '';
+};
+
 async function req(method, url, body) {
   const res = await fetch(url, {
     method, credentials: 'include',
@@ -49,5 +58,9 @@ export const api = {
   paymentLink: (instalmentId) => req('POST', `/api/admin/instalments/${instalmentId}/payment-link`),
   deviceNotifications: (id) => req('GET', `/api/admin/devices/${id}/notifications`),
   deviceLocations: (id) => req('GET', `/api/admin/devices/${id}/locations`),
-  smsCommand: (id, cmd) => req('POST', `/api/admin/devices/${id}/sms-command`, { cmd })
+  smsCommand: (id, cmd) => req('POST', `/api/admin/devices/${id}/sms-command`, { cmd }),
+  admins: () => req('GET', '/api/admin/admins'),
+  createAdmin: (body) => req('POST', '/api/admin/admins', body),
+  reportsSummary: (params) => req('GET', `/api/admin/reports/summary${qs(params)}`),
+  reportsEvents: (params) => req('GET', `/api/admin/reports/events${qs(params)}`)
 };
