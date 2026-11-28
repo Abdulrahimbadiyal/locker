@@ -3,6 +3,7 @@ import { api, paiseToRupees } from '../api.js';
 import Retailers from './Retailers.jsx';
 import EnrolDevice from './EnrolDevice.jsx';
 import AppPolicy from './AppPolicy.jsx';
+import Restrictions from './Restrictions.jsx';
 import Automation from './Automation.jsx';
 
 const ErrLine = ({ err }) => (err ? <div style={{ color: '#b00020', fontSize: 13, margin: '6px 0' }}>{err}</div> : null);
@@ -54,6 +55,7 @@ export default function Dashboard({ admin, onLogout }) {
   const [devices, setDevices] = useState([]);
   const [open, setOpen] = useState(null);
   const [appsFor, setAppsFor] = useState(null);
+  const [restrFor, setRestrFor] = useState(null);
   const [notesFor, setNotesFor] = useState(null);
   const [msgFor, setMsgFor] = useState(null);
   const [msgForm, setMsgForm] = useState({ lockMessage: '', contactNumber: '' });
@@ -97,7 +99,10 @@ export default function Dashboard({ admin, onLogout }) {
       {tab === 'devices' && appsFor !== null && (
         <AppPolicy deviceId={appsFor} onBack={() => { setAppsFor(null); reload(); }} onLogout={onLogout} />
       )}
-      {tab === 'devices' && appsFor === null && (
+      {tab === 'devices' && restrFor !== null && (
+        <Restrictions deviceId={restrFor} onBack={() => { setRestrFor(null); reload(); }} onLogout={onLogout} />
+      )}
+      {tab === 'devices' && appsFor === null && restrFor === null && (
         <table border="1" cellPadding="6" style={{ width: '100%', marginTop: 12, borderCollapse: 'collapse' }}>
           <thead><tr><th>ID</th><th>Model</th><th>Phone</th><th>Online</th><th>Locked</th><th>Next due</th><th>Balance</th><th>Actions</th></tr></thead>
           <tbody>
@@ -113,6 +118,14 @@ export default function Dashboard({ admin, onLogout }) {
                         {[d.blockedCount > 0 ? `${d.blockedCount} blocked` : '', d.cameraDisabled ? 'Cam off' : ''].filter(Boolean).join(', ')}
                       </div>
                     )}
+                    {d.restrictionCount > 0 && (
+                      <div style={{ fontSize: 12, color: '#555' }}>{d.restrictionCount} restricted</div>
+                    )}
+                    {d.simChanged && (
+                      <div style={{ fontSize: 12, color: '#b00020', fontWeight: 600 }}>
+                        SIM changed <button onClick={act(api.simAck, d.id)}>Acknowledge</button>
+                      </div>
+                    )}
                   </td>
                   <td>{d.nextDue || '-'}</td>
                   <td>{d.balance ? paiseToRupees(d.balance) : 0}</td>
@@ -121,6 +134,7 @@ export default function Dashboard({ admin, onLogout }) {
                     <button onClick={act(api.unlock, d.id)}>Unlock</button>
                     <button onClick={() => setOpen(open === d.id ? null : d.id)}>Instalments</button>
                     <button onClick={() => setAppsFor(d.id)}>Apps</button>
+                    <button onClick={() => setRestrFor(d.id)}>Restrictions</button>
                     <button onClick={cmd(api.remind, d.id, 'Reminder')}>Remind</button>
                     <button onClick={cmd(api.alarm, d.id, 'Alarm')}>Alarm</button>
                     <button onClick={() => openMsg(d)}>Message</button>

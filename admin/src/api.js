@@ -35,6 +35,9 @@ export const api = {
   getAppPolicy: (id) => req('GET', `/api/admin/devices/${id}/app-policy`),
   setAppPolicy: (id, blockedPackages, cameraDisabled) =>
     req('POST', `/api/admin/devices/${id}/app-policy`, { blockedPackages, cameraDisabled }),
+  deviceRestrictions: (id) => req('GET', `/api/admin/devices/${id}/restrictions`),
+  setRestrictions: (id, map) => req('POST', `/api/admin/devices/${id}/restrictions`, map),
+  simAck: (id) => req('POST', `/api/admin/devices/${id}/sim-ack`),
   pay: (instalmentId) => req('POST', `/api/admin/instalments/${instalmentId}/pay`),
   automationSettings: () => req('GET', '/api/admin/automation-settings'),
   setAutomationSettings: (body) => req('PUT', '/api/admin/automation-settings', body),

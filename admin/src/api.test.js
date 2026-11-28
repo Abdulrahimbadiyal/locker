@@ -78,3 +78,31 @@ describe('phase 3 api', () => {
     expect(last()[1].method).toBe('GET');
   });
 });
+
+describe('restrictions api', () => {
+  const keys = ['wifiConfig', 'usbTransfer', 'appInstall', 'uninstall', 'factoryReset', 'safeBoot', 'devOptions'];
+  it('deviceRestrictions GETs the restrictions url', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await api.deviceRestrictions(7);
+    expect(global.fetch.mock.calls[0][0]).toBe('/api/admin/devices/7/restrictions');
+    expect(global.fetch.mock.calls[0][1].method).toBe('GET');
+  });
+  it('setRestrictions POSTs the full map with real booleans', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    const map = Object.fromEntries(keys.map((k, i) => [k, i % 2 === 0]));
+    await api.setRestrictions(7, map);
+    const [url, opts] = global.fetch.mock.calls[0];
+    expect(url).toBe('/api/admin/devices/7/restrictions');
+    expect(opts.method).toBe('POST');
+    const body = JSON.parse(opts.body);
+    expect(body).toEqual(map);
+    expect(Object.keys(body)).toHaveLength(7);
+    Object.values(body).forEach(v => expect(typeof v).toBe('boolean'));
+  });
+  it('simAck POSTs to sim-ack', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    await api.simAck(7);
+    expect(global.fetch.mock.calls[0][0]).toBe('/api/admin/devices/7/sim-ack');
+    expect(global.fetch.mock.calls[0][1].method).toBe('POST');
+  });
+});
