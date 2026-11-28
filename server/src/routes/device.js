@@ -1,6 +1,7 @@
 import express from 'express';
 import { requireDevice, newDeviceToken } from '../auth.js';
 import { takePending, ack, logEvent } from '../services/commands.js';
+import { reportApps, getPolicy } from '../services/apppolicy.js';
 
 export function deviceRouter(db) {
   const r = express.Router();
@@ -46,7 +47,15 @@ export function deviceRouter(db) {
 
   r.get('/state', (req, res) => {
     const d = db.prepare('SELECT * FROM devices WHERE id=?').get(req.device.id);
-    res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number });
+    const pol = getPolicy(db, req.device.id);
+    res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number,
+      blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled });
+  });
+
+  r.post('/apps', (req, res) => {
+    const count = reportApps(db, req.device.id, req.body?.apps);
+    logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'apps_reported', detail: { count } });
+    res.json({ ok: true, count });
   });
 
   r.post('/status', (req, res) => {
