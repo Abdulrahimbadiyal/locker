@@ -1,0 +1,60 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+class ApiException implements Exception {
+  final String message;
+  ApiException(this.message);
+  @override
+  String toString() => message;
+}
+
+class Command {
+  final int id; final String type; final Map<String, dynamic> payload;
+  Command(this.id, this.type, this.payload);
+}
+
+class DeviceApi {
+  final String base; final http.Client _c;
+  DeviceApi(this.base, {http.Client? client}) : _c = client ?? http.Client();
+
+  Future<Map<String, dynamic>> _json(http.Response r) async {
+    final data = r.body.isEmpty ? {} : jsonDecode(r.body);
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      throw ApiException(data is Map && data['error'] != null ? data['error'] : 'HTTP ${r.statusCode}');
+    }
+    return data is Map ? Map<String, dynamic>.from(data) : {'_': data};
+  }
+
+  Map<String, String> _auth(String token) => {'authorization': 'Bearer $token', 'content-type': 'application/json'};
+
+  Future<Map<String, dynamic>> enrol({
+    required String licenseKey, required String imei, required String model,
+    required String phoneNumber, required String customerName, required String signatureText}) async {
+    final r = await _c.post(Uri.parse('$base/api/device/enrol'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'licenseKey': licenseKey, 'imei': imei, 'model': model, 'phoneNumber': phoneNumber,
+          'consent': {'customerName': customerName, 'agreed': true, 'signatureText': signatureText}
+        }));
+    return _json(r);
+  }
+
+  Future<List<Command>> fetchCommands(String token) async {
+    final r = await _c.get(Uri.parse('$base/api/device/commands'), headers: _auth(token));
+    await _json(http.Response(r.statusCode >= 300 ? r.body : '{}', r.statusCode)); // throws on error
+    final list = jsonDecode(r.body) as List;
+    return list.map((e) => Command(e['id'], e['type'], Map<String, dynamic>.from(e['payload'] ?? {}))).toList();
+  }
+
+  Future<void> ack(String token, int id, {required bool ok, String detail = ''}) async {
+    final r = await _c.post(Uri.parse('$base/api/device/commands/$id/ack'),
+        headers: _auth(token), body: jsonEncode({'ok': ok, 'detail': detail}));
+    await _json(r);
+  }
+
+  Future<void> reportStatus(String token, {required bool locked, required bool deviceOwner}) async {
+    final r = await _c.post(Uri.parse('$base/api/device/status'),
+        headers: _auth(token), body: jsonEncode({'locked': locked, 'deviceOwner': deviceOwner, 'appVersion': '0.1.0'}));
+    await _json(r);
+  }
+}
