@@ -84,10 +84,14 @@ class _AppRootState extends State<AppRoot> {
           message: msg is String && msg.isNotEmpty ? msg : null,
           contactNumber: contact is String ? contact : null);
       state.setLocked(desired);
-      if (desired) { await bridge.lock(state.lockMessage); } else { await bridge.unlock(); }
+      try {
+        if (desired) { await bridge.lock(state.lockMessage); } else { await bridge.unlock(); }
+      } catch (_) {/* lock call failed (e.g. not device owner): still apply app policy */}
       await _persistLocked();
-      final blocked = (s['blockedPackages'] as List?)?.cast<String>() ?? const <String>[];
-      await bridge.applyAppPolicy(blocked, s['cameraDisabled'] == true);
+      try {
+        final blocked = (s['blockedPackages'] as List?)?.cast<String>() ?? const <String>[];
+        await bridge.applyAppPolicy(blocked, s['cameraDisabled'] == true);
+      } catch (_) {/* best effort */}
     } catch (_) {/* offline: keep last state */}
   }
 
