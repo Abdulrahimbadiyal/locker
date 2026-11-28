@@ -39,7 +39,9 @@ test('service: key set, defaults, validation, coercion', async () => {
   const a = await mk('A', '1');
   assert.deepEqual(KEYS, ['wifiConfig', 'usbTransfer', 'appInstall', 'uninstall', 'factoryReset', 'safeBoot', 'devOptions']);
   assert.deepEqual(getRestrictions(db, a.deviceId), Object.fromEntries(KEYS.map(k => [k, false])));
-  const out = setRestrictions(db, a.deviceId, { wifiConfig: 1, safeBoot: true });
+  assert.throws(() => setRestrictions(db, a.deviceId, { wifiConfig: 1 }));
+  assert.throws(() => setRestrictions(db, a.deviceId, { wifiConfig: 'false' }));
+  const out = setRestrictions(db, a.deviceId, { wifiConfig: true, safeBoot: true });
   assert.equal(out.wifiConfig, true);
   assert.equal(out.usbTransfer, false);
   assert.deepEqual(getRestrictions(db, a.deviceId), out);
@@ -131,5 +133,51 @@ test('retailer isolation on restrictions and sim-ack', async () => {
   assert.equal((await post(`/api/admin/devices/${a.deviceId}/restrictions`, b.RH, { wifiConfig: true })).status, 403);
   assert.equal((await post(`/api/admin/devices/${a.deviceId}/sim-ack`, b.RH)).status, 403);
   assert.equal((await get('/api/admin/devices/9999/restrictions', b.RH)).status, 404);
+  srv.close();
+});
+
+test('POST restrictions rejects non-boolean values with 400', async () => {
+  const { srv, post, get, mk } = await setup();
+  const a = await mk('A', '1');
+  assert.equal((await post(`/api/admin/devices/${a.deviceId}/restrictions`, a.RH, { wifiConfig: 1 })).status, 400);
+  assert.equal((await post(`/api/admin/devices/${a.deviceId}/restrictions`, a.RH, { wifiConfig: 'false' })).status, 400);
+  const g = await (await get(`/api/admin/devices/${a.deviceId}/restrictions`, a.RH)).json();
+  assert.equal(g.wifiConfig, false);
+  srv.close();
+});
+
+test('POST restrictions has replace semantics; owner can GET/POST (200)', async () => {
+  const { srv, post, get, mk } = await setup();
+  const a = await mk('A', '1');
+  assert.equal((await post(`/api/admin/devices/${a.deviceId}/restrictions`, a.RH, { wifiConfig: true, safeBoot: true })).status, 200);
+  await post(`/api/admin/devices/${a.deviceId}/restrictions`, a.RH, { usbTransfer: true });
+  const g = await get(`/api/admin/devices/${a.deviceId}/restrictions`, a.RH);
+  assert.equal(g.status, 200);
+  const m = await g.json();
+  assert.equal(m.usbTransfer, true);
+  assert.equal(m.wifiConfig, false);
+  assert.equal(m.safeBoot, false);
+  srv.close();
+});
+
+test('/devices hides SIM and raw JSON; sim event detail has no raw SIM; no-sim status keeps last_sim', async () => {
+  const { db, srv, post, get, mk } = await setup();
+  const a = await mk('A', '1');
+  await post(`/api/admin/devices/${a.deviceId}/restrictions`, a.RH, { wifiConfig: true });
+  await post('/api/device/status', a.DH, { sim: 'SECRET-SIM-1' });
+  await post('/api/device/status', a.DH, { locked: false });
+  assert.equal(db.prepare('SELECT last_sim FROM devices WHERE id=?').get(a.deviceId).last_sim, 'SECRET-SIM-1');
+  assert.equal(events(db, a.deviceId, 'sim_changed').length, 0);
+  await post('/api/device/status', a.DH, { sim: 'SECRET-SIM-2' });
+  const ev = events(db, a.deviceId, 'sim_changed');
+  assert.equal(ev.length, 1);
+  assert.ok(!JSON.stringify(ev[0]).includes('SECRET-SIM'));
+  const body = JSON.stringify(await (await get('/api/admin/devices', a.RH)).json());
+  assert.ok(!body.includes('SECRET-SIM'));
+  const [d] = JSON.parse(body);
+  for (const k of ['last_sim', 'sim_changed_at', 'restrictions_json']) assert.ok(!(k in d), k);
+  assert.equal(d.restrictions.wifiConfig, true);
+  assert.equal(d.restrictionCount, 1);
+  assert.equal(d.simChanged, true);
   srv.close();
 });

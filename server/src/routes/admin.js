@@ -85,10 +85,11 @@ export function adminRouter(db) {
       const nextDue = unpaid[0]?.due_date || null;
       const online = d.online_last_seen && (now - new Date(d.online_last_seen)) < 120000;
       const blockedCount = db.prepare('SELECT COUNT(*) n FROM blocked_apps WHERE device_id=?').get(d.id).n;
-      const { device_token_hash, ...safe } = d;
+      const { device_token_hash, last_sim, sim_changed_at, restrictions_json, ...safe } = d;
+      const restrictions = getRestrictions(db, d.id);
       return { ...safe, locked: d.status === 'locked', online: !!online, nextDue, balance,
         blockedCount, cameraDisabled: !!d.camera_disabled,
-        restrictionCount: Object.values(getRestrictions(db, d.id)).filter(Boolean).length, simChanged: d.sim_changed_at != null };
+        restrictions, restrictionCount: Object.values(restrictions).filter(Boolean).length, simChanged: sim_changed_at != null };
     }));
   });
 

@@ -93,7 +93,7 @@ export function deviceRouter(db) {
       const prev = db.prepare('SELECT last_sim FROM devices WHERE id=?').get(req.device.id).last_sim;
       if (prev != null && prev !== sim) {
         db.prepare('UPDATE devices SET sim_changed_at=? WHERE id=?').run(now, req.device.id);
-        logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'sim_changed', detail: { from: prev, to: sim } });
+        logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'sim_changed', detail: { changed: true } });
       }
       db.prepare('UPDATE devices SET last_sim=? WHERE id=?').run(sim, req.device.id);
     }
