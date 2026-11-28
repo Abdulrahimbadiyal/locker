@@ -68,17 +68,20 @@ class LockController(private val context: Context) {
   fun applyAppPolicy(blocked: List<String>, cameraDisabled: Boolean) {
     // The OS is the source of truth: recompute and converge on every call, so the
     // result does not depend on any in-memory state surviving process death or reboot.
-    val desired = blocked.filter { it !in DENYLIST }.toSet()
-    val installed = try {
-      context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
-    } catch (e: Exception) { emptySet<String>() }
-    val nonDesired = installed - desired - DENYLIST
-    try {
-      if (nonDesired.isNotEmpty()) dpm.setPackagesSuspended(admin, nonDesired.toTypedArray(), false)
-    } catch (e: Exception) { /* not device owner: best effort */ }
-    try {
-      if (desired.isNotEmpty()) dpm.setPackagesSuspended(admin, desired.toTypedArray(), true)
-    } catch (e: Exception) { /* not device owner: best effort */ }
-    try { dpm.setCameraDisabled(admin, cameraDisabled) } catch (e: Exception) { /* best effort */ }
+    // setPackagesSuspended is API 24+ (minSdk is 23): below that, skip app blocking entirely.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      val desired = blocked.filter { it !in DENYLIST }.toSet()
+      val installed = try {
+        context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
+      } catch (e: Throwable) { emptySet<String>() }
+      val nonDesired = installed - desired - DENYLIST
+      try {
+        if (nonDesired.isNotEmpty()) dpm.setPackagesSuspended(admin, nonDesired.toTypedArray(), false)
+      } catch (e: Throwable) { /* not device owner or unsupported: best effort */ }
+      try {
+        if (desired.isNotEmpty()) dpm.setPackagesSuspended(admin, desired.toTypedArray(), true)
+      } catch (e: Throwable) { /* not device owner or unsupported: best effort */ }
+    }
+    try { dpm.setCameraDisabled(admin, cameraDisabled) } catch (e: Throwable) { /* best effort */ }
   }
 }
