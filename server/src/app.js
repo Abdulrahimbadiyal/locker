@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { signAdmin, requireAdmin } from './auth.js';
 import { adminRouter } from './routes/admin.js';
 import { deviceRouter } from './routes/device.js';
+import { paymentsRouter } from './routes/payments.js';
 
 export function createApp(db) {
   const app = express();
@@ -28,6 +29,7 @@ export function createApp(db) {
 
   app.use('/api/admin', adminRouter(db));
   app.use('/api/device', deviceRouter(db));
+  app.use('/api/payments', paymentsRouter(db));
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
   const __dir = path.dirname(fileURLToPath(import.meta.url));

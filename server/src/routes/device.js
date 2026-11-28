@@ -2,6 +2,8 @@ import express from 'express';
 import { requireDevice, newDeviceToken } from '../auth.js';
 import { takePending, ack, logEvent } from '../services/commands.js';
 import { reportApps, getPolicy } from '../services/apppolicy.js';
+import { evaluateDevice } from '../services/automation.js';
+import { render } from '../services/notifications.js';
 
 export function deviceRouter(db) {
   const r = express.Router();
@@ -37,7 +39,10 @@ export function deviceRouter(db) {
 
   r.use(requireDevice(db));
 
-  r.get('/commands', (req, res) => res.json(takePending(db, req.device.id)));
+  r.get('/commands', (req, res) => {
+    evaluateDevice(db, req.device.id, new Date()); // lazy automation: polling drives auto-lock
+    res.json(takePending(db, req.device.id));
+  });
 
   r.post('/commands/:id/ack', (req, res) => {
     const changed = ack(db, Number(req.params.id), req.device.id, { ok: !!req.body?.ok, detail: req.body?.detail || '' });
@@ -45,11 +50,24 @@ export function deviceRouter(db) {
     res.json({ ok: true });
   });
 
+  r.post('/notifications/:id/ack', (req, res) => {
+    const info = db.prepare("UPDATE notifications SET sent_at=?, status='delivered' WHERE id=? AND device_id=?")
+      .run(new Date().toISOString(), Number(req.params.id), req.device.id);
+    if (!info.changes) return res.status(404).json({ error: 'no such notification' });
+    res.json({ ok: true });
+  });
+
   r.get('/state', (req, res) => {
+    evaluateDevice(db, req.device.id, new Date());
     const d = db.prepare('SELECT * FROM devices WHERE id=?').get(req.device.id);
     const pol = getPolicy(db, req.device.id);
+    const pendingNotifications = db.prepare(
+      "SELECT * FROM notifications WHERE device_id=? AND channel='push' AND sent_at IS NULL ORDER BY id").all(d.id)
+      .map(n => ({ id: n.id, ...render(n.template, JSON.parse(n.data_json || '{}')), kind: n.stage }));
+    // alarm: true while an ALARM command is unacked (pending or sent); the device acks it when done
+    const alarm = !!db.prepare("SELECT 1 FROM commands WHERE device_id=? AND type='ALARM' AND status IN ('pending','sent')").get(d.id);
     res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number,
-      blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled });
+      blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled, pendingNotifications, alarm });
   });
 
   r.post('/apps', (req, res) => {

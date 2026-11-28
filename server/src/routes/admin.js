@@ -1,8 +1,11 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { requireAdmin } from '../auth.js';
-import { buildSchedule, shouldAutoUnlock } from '../services/emi.js';
+import { buildSchedule } from '../services/emi.js';
 import { logEvent, enqueue } from '../services/commands.js';
+import { settleInstalment, createPaymentLink } from '../services/payments.js';
+import { runAll, getSettings } from '../services/automation.js';
+import { notify } from '../services/notifications.js';
 import { getPickerList, getPolicy, setPolicy, isBlockable } from '../services/apppolicy.js';
 
 const genKey = () => 'LK-' + crypto.randomBytes(5).toString('hex').toUpperCase();
@@ -169,7 +172,7 @@ export function adminRouter(db) {
 
   r.post('/devices/:id/unlock', (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
-    db.prepare("UPDATE devices SET status='unlocked' WHERE id=?").run(dev.id);
+    db.prepare("UPDATE devices SET status='unlocked', manual_unlock_at=? WHERE id=?").run(new Date().toISOString(), dev.id);
     const commandId = enqueue(db, dev.id, 'UNLOCK', {});
     logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'unlocked' });
     res.json({ commandId });
@@ -181,17 +184,82 @@ export function adminRouter(db) {
     const plan = db.prepare('SELECT * FROM emi_plans WHERE id=?').get(inst.plan_id);
     const dev = ownDeviceOr(req, res, plan.device_id); if (!dev) return;
     if (inst.paid_at) return res.status(409).json({ error: 'already paid' });
-    db.prepare("UPDATE instalments SET paid_at=?, status='paid' WHERE id=?").run(new Date().toISOString(), inst.id);
-    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'instalment_paid', detail: { instalmentId: inst.id } });
-    const all = db.prepare('SELECT * FROM instalments WHERE plan_id=?').all(plan.id);
-    let autoUnlocked = false;
-    if (shouldAutoUnlock({ deviceStatus: dev.status, instalments: all, now: new Date() })) {
-      db.prepare("UPDATE devices SET status='unlocked' WHERE id=?").run(dev.id);
-      enqueue(db, dev.id, 'UNLOCK', { reason: 'paid' });
-      logEvent(db, { deviceId: dev.id, actor: 'system', kind: 'auto_unlocked' });
-      autoUnlocked = true;
-    }
+    const { autoUnlocked } = settleInstalment(db, inst, { actor: `admin:${req.admin.id}` });
     res.json({ paid: true, autoUnlocked });
+  });
+
+  // ---- Phase 3: automation, reminders, payment links ----
+  r.get('/automation-settings', (req, res) => {
+    const scope = scopeRetailer(req);
+    const s = getSettings(db, scope && scope > 0 ? scope : null);
+    res.json(scope ? s : { autoLockEnabled: s.global.autoLockEnabled, graceDays: s.global.graceDays, scope: 'global' });
+  });
+
+  r.put('/automation-settings', (req, res) => {
+    const { autoLockEnabled, graceDays } = req.body || {};
+    if (typeof autoLockEnabled !== 'boolean' || !Number.isInteger(graceDays) || graceDays < 0 || graceDays > 365) {
+      return res.status(400).json({ error: 'autoLockEnabled boolean and graceDays 0..365 required' });
+    }
+    const scope = scopeRetailer(req);
+    if (scope === -1) return res.status(403).json({ error: 'no retailer' });
+    if (scope) {
+      db.prepare('UPDATE retailers SET auto_lock_enabled=?, auto_lock_grace_days=? WHERE id=?').run(autoLockEnabled ? 1 : 0, graceDays, scope);
+    } else {
+      const up = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+      up.run('auto_lock_enabled', autoLockEnabled ? '1' : '0');
+      up.run('auto_lock_grace_days', String(graceDays));
+    }
+    logEvent(db, { actor: `admin:${req.admin.id}`, kind: 'automation_settings_set', detail: { autoLockEnabled, graceDays, retailerId: scope } });
+    res.json({ ok: true, autoLockEnabled, graceDays });
+  });
+
+  r.post('/run-automation', (req, res) => {
+    const scope = scopeRetailer(req);
+    res.json(runAll(db, new Date(), scope));
+  });
+
+  r.post('/devices/:id/remind', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const { title, body } = req.body || {};
+    const data = { title: typeof title === 'string' ? title : undefined, body: typeof body === 'string' ? body : undefined };
+    const commandId = enqueue(db, dev.id, 'REMIND', data);
+    const n = notify(db, { deviceId: dev.id, channel: 'push', stage: 'manual', template: 'manual_remind', data });
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'remind_sent' });
+    res.json({ commandId, notificationId: n.id });
+  });
+
+  r.post('/devices/:id/alarm', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const commandId = enqueue(db, dev.id, 'ALARM', {});
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'alarm_sent' });
+    res.json({ commandId });
+  });
+
+  r.post('/devices/:id/message', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const { lockMessage, contactNumber } = req.body || {};
+    if (lockMessage !== undefined && (typeof lockMessage !== 'string' || !lockMessage.trim())) return res.status(400).json({ error: 'invalid lockMessage' });
+    if (contactNumber !== undefined && contactNumber !== null && typeof contactNumber !== 'string') return res.status(400).json({ error: 'invalid contactNumber' });
+    if (lockMessage === undefined && contactNumber === undefined) return res.status(400).json({ error: 'lockMessage or contactNumber required' });
+    const msg = lockMessage !== undefined ? lockMessage : dev.lock_message;
+    const contact = contactNumber !== undefined ? contactNumber : dev.contact_number;
+    db.prepare('UPDATE devices SET lock_message=?, contact_number=? WHERE id=?').run(msg, contact, dev.id);
+    const commandId = enqueue(db, dev.id, 'SET_MESSAGE', { lockMessage: msg, contactNumber: contact });
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'message_set' });
+    res.json({ commandId, lockMessage: msg, contactNumber: contact });
+  });
+
+  r.post('/instalments/:id/payment-link', (req, res) => {
+    const inst = db.prepare('SELECT * FROM instalments WHERE id=?').get(Number(req.params.id));
+    if (!inst) return res.status(404).json({ error: 'no instalment' });
+    const plan = db.prepare('SELECT * FROM emi_plans WHERE id=?').get(inst.plan_id);
+    const dev = ownDeviceOr(req, res, plan.device_id); if (!dev) return;
+    res.json({ url: createPaymentLink(inst.id) });
+  });
+
+  r.get('/devices/:id/notifications', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    res.json(db.prepare('SELECT * FROM notifications WHERE device_id=? ORDER BY id DESC').all(dev.id));
   });
 
   return r;
