@@ -1,8 +1,8 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { requireAdmin } from '../auth.js';
-import { buildSchedule } from '../services/emi.js';
-import { logEvent } from '../services/commands.js';
+import { buildSchedule, shouldAutoUnlock } from '../services/emi.js';
+import { logEvent, enqueue } from '../services/commands.js';
 
 const genKey = () => 'LK-' + crypto.randomBytes(5).toString('hex').toUpperCase();
 export const scopeRetailer = (req) => (req.admin.role === 'super' ? null : req.admin.retailerId);
@@ -91,6 +91,48 @@ export function adminRouter(db) {
     for (const row of rows) ins.run(planId, row.seq, row.dueDate, row.amount, 'due');
     logEvent(db, { deviceId: id, actor: `admin:${req.admin.id}`, kind: 'plan_created', detail: { planId } });
     res.status(201).json({ planId, instalments: rows });
+  });
+
+  const ownDeviceOr = (req, res, id) => {
+    const dev = db.prepare('SELECT * FROM devices WHERE id=?').get(id);
+    if (!dev) { res.status(404).json({ error: 'no device' }); return null; }
+    const scope = scopeRetailer(req);
+    if (scope && dev.retailer_id !== scope) { res.status(403).json({ error: 'not yours' }); return null; }
+    return dev;
+  };
+
+  r.post('/devices/:id/lock', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    db.prepare("UPDATE devices SET status='locked' WHERE id=?").run(dev.id);
+    const commandId = enqueue(db, dev.id, 'LOCK', { message: dev.lock_message });
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'locked' });
+    res.json({ commandId });
+  });
+
+  r.post('/devices/:id/unlock', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    db.prepare("UPDATE devices SET status='unlocked' WHERE id=?").run(dev.id);
+    const commandId = enqueue(db, dev.id, 'UNLOCK', {});
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'unlocked' });
+    res.json({ commandId });
+  });
+
+  r.post('/instalments/:id/pay', (req, res) => {
+    const inst = db.prepare('SELECT * FROM instalments WHERE id=?').get(Number(req.params.id));
+    if (!inst) return res.status(404).json({ error: 'no instalment' });
+    const plan = db.prepare('SELECT * FROM emi_plans WHERE id=?').get(inst.plan_id);
+    const dev = ownDeviceOr(req, res, plan.device_id); if (!dev) return;
+    db.prepare("UPDATE instalments SET paid_at=?, status='paid' WHERE id=?").run(new Date().toISOString(), inst.id);
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'instalment_paid', detail: { instalmentId: inst.id } });
+    const all = db.prepare('SELECT * FROM instalments WHERE plan_id=?').all(plan.id);
+    let autoUnlocked = false;
+    if (shouldAutoUnlock({ deviceStatus: dev.status, instalments: all, now: new Date() })) {
+      db.prepare("UPDATE devices SET status='unlocked' WHERE id=?").run(dev.id);
+      enqueue(db, dev.id, 'UNLOCK', { reason: 'paid' });
+      logEvent(db, { deviceId: dev.id, actor: 'system', kind: 'auto_unlocked' });
+      autoUnlocked = true;
+    }
+    res.json({ paid: true, autoUnlocked });
   });
 
   return r;
