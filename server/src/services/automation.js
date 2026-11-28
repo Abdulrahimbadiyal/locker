@@ -71,3 +71,18 @@ export function runAll(db, now = new Date(), retailerId = null) {
   }
   return out;
 }
+
+// When an offline device should lock itself: the earliest unpaid instalment's due date plus grace.
+// Null when auto-lock is off, there is no plan or nothing unpaid. Pure read; changes no state.
+export function offlineLockAfter(db, deviceId) {
+  const dev = db.prepare('SELECT * FROM devices WHERE id=?').get(deviceId);
+  if (!dev) return null;
+  const plan = db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(deviceId);
+  if (!plan) return null;
+  const s = getSettings(db, dev.retailer_id);
+  if (!s.autoLockEnabled) return null;
+  const since = dev.manual_unlock_at ? new Date(dev.manual_unlock_at).getTime() : -Infinity;
+  const times = db.prepare('SELECT * FROM instalments WHERE plan_id=? AND paid_at IS NULL').all(plan.id)
+    .map(i => dueMs(i) + s.graceDays * DAY).filter(t => t > since);
+  return times.length ? new Date(Math.min(...times)).toISOString() : null;
+}

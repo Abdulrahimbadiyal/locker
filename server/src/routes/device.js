@@ -1,9 +1,10 @@
 import express from 'express';
-import { requireDevice, newDeviceToken } from '../auth.js';
+import { requireDevice, newDeviceToken, newSmsSecret } from '../auth.js';
 import { takePending, ack, logEvent } from '../services/commands.js';
 import { reportApps, getPolicy } from '../services/apppolicy.js';
 import { getRestrictions } from '../services/restrictions.js';
-import { evaluateDevice } from '../services/automation.js';
+import { evaluateDevice, offlineLockAfter } from '../services/automation.js';
+import { storeLocation } from '../services/location.js';
 import { render } from '../services/notifications.js';
 
 export function deviceRouter(db) {
@@ -13,6 +14,12 @@ export function deviceRouter(db) {
   const safeEvaluate = (deviceId) => {
     try { evaluateDevice(db, deviceId, new Date()); }
     catch (e) { console.error('automation failed for device', deviceId, e); }
+  };
+
+  // A computed read must never break the state poll either.
+  const safeOfflineLockAfter = (deviceId) => {
+    try { return offlineLockAfter(db, deviceId); }
+    catch (e) { console.error('offlineLockAfter failed for device', deviceId, e); return null; }
   };
 
   r.post('/enrol', (req, res) => {
@@ -32,16 +39,17 @@ export function deviceRouter(db) {
       device = db.prepare('SELECT * FROM devices WHERE id=?').get(info.lastInsertRowid);
     }
     const { raw, hash } = newDeviceToken();
+    const sms = newSmsSecret();
     db.transaction(() => {
-      db.prepare('UPDATE devices SET imei=?,model=?,phone_number=?,device_token_hash=?,enrolled_at=? WHERE id=?')
-        .run(imei || device.imei, model || device.model, phoneNumber || device.phone_number, hash, new Date().toISOString(), device.id);
+      db.prepare('UPDATE devices SET imei=?,model=?,phone_number=?,device_token_hash=?,enrolled_at=?,sms_secret_hash=? WHERE id=?')
+        .run(imei || device.imei, model || device.model, phoneNumber || device.phone_number, hash, new Date().toISOString(), sms.hash, device.id);
       db.prepare('UPDATE license_keys SET status=?, device_id=? WHERE id=?').run('activated', device.id, key.id);
       db.prepare('INSERT INTO consents(device_id,customer_name,agreed,signature_text,agreed_at,terms_version) VALUES(?,?,?,?,?,?)')
         .run(device.id, consent.customerName || null, 1, consent.signatureText || null, new Date().toISOString(), process.env.TERMS_VERSION || '2026-11-28');
     })();
     logEvent(db, { deviceId: device.id, actor: 'device', kind: 'activated' });
     const fresh = db.prepare('SELECT * FROM devices WHERE id=?').get(device.id);
-    res.json({ deviceId: device.id, deviceToken: raw, lockMessage: fresh.lock_message, contactNumber: fresh.contact_number });
+    res.json({ deviceId: device.id, deviceToken: raw, lockMessage: fresh.lock_message, contactNumber: fresh.contact_number, smsSecret: sms.raw });
   });
 
   r.use(requireDevice(db));
@@ -76,7 +84,7 @@ export function deviceRouter(db) {
     const alarm = !!db.prepare("SELECT 1 FROM commands WHERE device_id=? AND type='ALARM' AND status IN ('pending','sent') AND created_at > ?").get(d.id, new Date(Date.now() - 600000).toISOString());
     res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number,
       blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled, pendingNotifications, alarm,
-      restrictions: getRestrictions(db, d.id) });
+      restrictions: getRestrictions(db, d.id), offlineLockAfter: safeOfflineLockAfter(d.id) });
   });
 
   r.post('/apps', (req, res) => {
@@ -84,6 +92,17 @@ export function deviceRouter(db) {
     const count = reportApps(db, req.device.id, req.body?.apps);
     logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'apps_reported', detail: { count } });
     res.json({ ok: true, count });
+  });
+
+  r.post('/location', (req, res) => {
+    const { lat, lng, accuracy } = req.body || {};
+    const num = (v) => typeof v === 'number' && Number.isFinite(v);
+    if (!num(lat) || !num(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return res.status(400).json({ error: 'invalid location' });
+    }
+    if (accuracy != null && !num(accuracy)) return res.status(400).json({ error: 'invalid accuracy' });
+    storeLocation(db, req.device.id, { lat, lng, accuracy: accuracy ?? null });
+    res.json({ ok: true });
   });
 
   r.post('/status', (req, res) => {
