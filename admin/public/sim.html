@@ -89,16 +89,22 @@
   <div class="toolbar">
     <button id="pollnow">Poll now</button>
     <button id="changesim">Change SIM</button>
+    <button id="reploc">Report location</button>
     <button id="reset">Reset / unenrol</button>
+  </div>
+  <div class="toolbar">
+    <input type="text" id="smstext" placeholder="LOCKER:LOCK:ts:sig" style="width:210px;font-size:12px">
+    <button id="smsapply">Apply offline</button>
   </div>
   <div class="log" id="log"></div>
 
 <script>
 (function () {
   var BASE = window.location.origin; // same origin as the API
-  var LSK = 'sim_device_token', LSS = 'sim_server_url', LSL = 'sim_locked', LSM = 'sim_sim_id';
+  var LSK = 'sim_device_token', LSS = 'sim_server_url', LSL = 'sim_locked', LSM = 'sim_sim_id', LSX = 'sim_sms_secret', LST = 'sim_sms_last_ts';
   var token = null, locked = false, lockMessage = 'EMI overdue', contact = '', online = false;
-  var pollTimer = null;
+  var pollTimer = null, smsSecret = null, offlineAfter = null, offlineHold = false;
+  var BASE_LAT = 12.9716, BASE_LNG = 77.5946;
   var view = document.getElementById('view');
   var logEl = document.getElementById('log');
 
@@ -192,6 +198,7 @@
         '<div>Device active. EMI plan in good standing.</div>' +
         (contact ? '<div class="muted">Support: ' + contact + '</div>' : '') +
         '<div class="muted" id="blockedline">' + (blockedPkgs.length ? 'Blocked apps: ' + escapeHtml(blockedPkgs.map(appLabel).join(', ')) : 'No apps blocked') + '</div>' +
+        '<div class="muted" id="offline">' + (offlineAfter ? 'Offline lock after: ' + escapeHtml(new Date(offlineAfter).toLocaleString()) : 'Offline lock after: none') + '</div>' +
         (cameraOff ? '<div class="muted" id="camline">Camera: disabled</div>' : '') +
         '<div class="muted" id="restrline">' + (activeRestr.length ? 'Restrictions: ' + escapeHtml(activeRestr.map(function (k) { return RESTR_LABELS[k] || k; }).join(', ')) : 'No restrictions') + '</div>' +
       '</div>';
@@ -229,6 +236,9 @@
       token = r.deviceToken;
       lockMessage = r.lockMessage || 'EMI overdue';
       contact = r.contactNumber || '';
+      smsSecret = r.smsSecret || null;
+      if (smsSecret) localStorage.setItem(LSX, smsSecret); else localStorage.removeItem(LSX);
+      localStorage.removeItem(LST);
       localStorage.setItem(LSK, token); localStorage.setItem(LSS, BASE);
       log('enrolled: deviceId=' + r.deviceId);
       setNet(true);
@@ -243,6 +253,10 @@
     if (!token) return Promise.resolve();
     return api('/api/device/state').then(function (s) {
       var desired = s.locked === true;
+      if (offlineHold) desired = locked; // an offline SMS lock stays until the next manual poll or server command
+      var nof = s.offlineLockAfter || null;
+      if (nof !== offlineAfter) { log('offline lock after -> ' + (nof || 'none')); }
+      offlineAfter = nof;
       if (s.lockMessage) lockMessage = s.lockMessage;
       if (typeof s.contact === 'string') contact = s.contact;
       if (desired !== locked) { log('state reconcile -> ' + (desired ? 'LOCKED' : 'unlocked')); }
@@ -273,6 +287,7 @@
       (cmds || []).forEach(function (c) {
         chain = chain.then(function () {
           log('command: ' + c.type + ' (id ' + c.id + ')');
+          if (c.type === 'LOCK' || c.type === 'UNLOCK') offlineHold = false;
           if (c.type === 'LOCK') locked = true;
           if (c.type === 'UNLOCK') locked = false;
           if (c.type === 'ALARM') {
@@ -311,6 +326,7 @@
     var savedSrv = localStorage.getItem(LSS);
     if (savedSrv) BASE = savedSrv;
     locked = localStorage.getItem(LSL) === '1';
+    smsSecret = localStorage.getItem(LSX);
     if (token) {
       log('restored session (base ' + BASE + ')');
       renderCurrent();
@@ -321,7 +337,62 @@
     }
   }
 
-  document.getElementById('pollnow').addEventListener('click', function () { log('manual poll'); poll(); });
+  document.getElementById('pollnow').addEventListener('click', function () { log('manual poll'); offlineHold = false; poll(); });
+
+  function reportLocation() {
+    if (!token) { log('report location: not enrolled'); return; }
+    var lat = +(BASE_LAT + (Math.random() - 0.5) * 0.02).toFixed(6);
+    var lng = +(BASE_LNG + (Math.random() - 0.5) * 0.02).toFixed(6);
+    var acc = Math.round(5 + Math.random() * 45);
+    api('/api/device/location', { method: 'POST', body: JSON.stringify({ lat: lat, lng: lng, accuracy: acc }) })
+      .then(function () { log('location reported: ' + lat + ', ' + lng + ' (+/-' + acc + 'm)'); })
+      .catch(function (e) { log('location report failed: ' + e.message); });
+  }
+  document.getElementById('reploc').addEventListener('click', reportLocation);
+
+  function hex(buf) {
+    return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+  function hmacHex(secret, msg) {
+    var enc = new TextEncoder();
+    return crypto.subtle.digest('SHA-256', enc.encode(secret)).then(function (d) {
+      // key is the sha256 of the secret as lowercase hex TEXT
+      return crypto.subtle.importKey('raw', enc.encode(hex(d)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    }).then(function (k) { return crypto.subtle.sign('HMAC', k, enc.encode(msg)); }).then(hex);
+  }
+  function sameHex(a, b) {
+    if (a.length !== b.length) return false;
+    var d = 0; for (var i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return d === 0;
+  }
+  function applySms() {
+    var input = document.getElementById('smstext');
+    var text = input.value.trim();
+    var reject = function (why) { log('SMS rejected: ' + why); };
+    if (!token || !smsSecret) { return reject('no SMS secret (enrol first)'); }
+    var parts = text.split(':');
+    if (parts.length !== 4 || parts[0] !== 'LOCKER') { return reject('bad format'); }
+    var cmd = parts[1], tsStr = parts[2], sig = parts[3].toLowerCase();
+    if (cmd !== 'LOCK' && cmd !== 'UNLOCK') { return reject('unknown command ' + cmd); }
+    if (!/^\d+$/.test(tsStr)) { return reject('bad timestamp'); }
+    var ts = Number(tsStr);
+    hmacHex(smsSecret, cmd + ':' + tsStr).then(function (expect) {
+      if (!sameHex(expect, sig)) { return reject('bad signature'); }
+      var now = Math.floor(Date.now() / 1000);
+      if (ts < now - 86400) { return reject('expired (older than 24h)'); }
+      if (ts > now + 300) { return reject('timestamp in the future'); }
+      var last = Number(localStorage.getItem(LST) || 0);
+      if (ts <= last) { return reject('replay (ts not greater than last accepted ' + last + ')'); }
+      localStorage.setItem(LST, String(ts));
+      locked = cmd === 'LOCK';
+      offlineHold = true;
+      localStorage.setItem(LSL, locked ? '1' : '0');
+      renderCurrent();
+      input.value = '';
+      log('SMS accepted: ' + cmd + ' applied locally (no server call). Click Poll now to resync with the server.');
+    }).catch(function (e) { reject('crypto error: ' + e.message); });
+  }
+  document.getElementById('smsapply').addEventListener('click', applySms);
   document.getElementById('changesim').addEventListener('click', function () {
     simId = 'sim-' + Math.random().toString(36).slice(2, 10);
     localStorage.setItem(LSM, simId);
@@ -329,7 +400,8 @@
     poll();
   });
   document.getElementById('reset').addEventListener('click', function () {
-    localStorage.removeItem(LSK); localStorage.removeItem(LSS); localStorage.removeItem(LSL);
+    localStorage.removeItem(LSK); localStorage.removeItem(LSS); localStorage.removeItem(LSL); localStorage.removeItem(LSX); localStorage.removeItem(LST);
+    smsSecret = null; offlineAfter = null; offlineHold = false;
     token = null; locked = false; contact = ''; blockedPkgs = []; activeRestr = []; cameraOff = false; alarmOn = false; if (alarmHold) { clearTimeout(alarmHold); alarmHold = null; } shown = []; renderNotifs(); if (pollTimer) clearInterval(pollTimer);
     log('reset: unenrolled (device keeps its token server-side; use a fresh license key to re-enrol)');
     renderEnrol();
