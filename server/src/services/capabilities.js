@@ -1,8 +1,9 @@
 // Role -> allowed actions. Super can do everything; staff is a limited operator.
 const STAFF = new Set(['view', 'operate', 'view_reports']);
-const RETAILER = new Set([...STAFF, 'manage_license_keys', 'create_device', 'create_plan',
+const RETAILER = new Set([...STAFF, 'create_device', 'create_plan',
   'set_automation', 'set_app_policy', 'set_restrictions', 'sms_command', 'run_automation', 'manage_admins']);
 
+// Note: license-key creation is super-only (enforced in the route); no retailer capability for it.
 export const ROLES = ['super', 'retailer', 'staff'];
 
 export function can(role, action) {

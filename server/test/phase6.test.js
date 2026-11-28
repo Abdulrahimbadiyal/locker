@@ -120,6 +120,33 @@ test('retailer creates staff only in its own retailer; list scoped', async () =>
   srv.close();
 });
 
+test('admins: role/retailer forced for retailer, null-retailer 403, password min, email normalized', async () => {
+  const { srv, post, mk, addAdmin, login } = await setup();
+  const a = await mk('A', '1'); const b = await mk('B', '2');
+  const r = await post('/api/admin/admins', a.RH, { email: 'f@x.y', password: 'pw123456', role: 'super', retailerId: b.rt.id });
+  assert.equal(r.status, 201);
+  const body = await r.json();
+  assert.equal(body.role, 'staff'); assert.equal(body.retailerId, a.rt.id);
+  addAdmin('orphan@x.y', 'retailer', null);
+  const O = await login('orphan@x.y', 'pw123456');
+  assert.equal((await post('/api/admin/admins', O, { email: 'o@x.y', password: 'pw123456' })).status, 403);
+  assert.equal((await post('/api/admin/admins', a.RH, { email: 'short@x.y', password: '1234567' })).status, 400);
+  const up = await post('/api/admin/admins', a.RH, { email: ' Mixed@X.Y ', password: 'pw123456' });
+  assert.equal(up.status, 201);
+  assert.equal((await up.json()).email, 'mixed@x.y');
+  assert.equal((await post('/api/admin/admins', a.RH, { email: 'mixed@x.y', password: 'pw123456' })).status, 409);
+  srv.close();
+});
+
+test('reports: impossible dates are 400, not 500', async () => {
+  const { srv, get, mk } = await setup();
+  const a = await mk('A', '1');
+  assert.equal((await get('/api/admin/reports/events?to=2026-13-45', a.RH)).status, 400);
+  assert.equal((await get('/api/admin/reports/events?from=2026-02-30', a.RH)).status, 400);
+  assert.equal((await get('/api/admin/reports/summary?to=2026-13-45', a.RH)).status, 400);
+  srv.close();
+});
+
 test('reports summary: numbers correct and scoped', async () => {
   const { db, srv, post, get, mk, SH, plan } = await setup();
   const a = await mk('A', '1'); const b = await mk('B', '2');

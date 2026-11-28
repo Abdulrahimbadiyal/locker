@@ -311,11 +311,13 @@ export function adminRouter(db) {
   const publicAdmin = ({ password_hash, ...a }) => a;
 
   r.post('/admins', requireCapability('manage_admins'), (req, res) => {
-    const { email, password } = req.body || {};
+    const { password } = req.body || {};
     let { role, retailerId } = req.body || {};
-    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!email || typeof password !== 'string' || !password) {
       return res.status(400).json({ error: 'email and password required' });
     }
+    if (password.length < 8) return res.status(400).json({ error: 'password must be at least 8 characters' });
     if (req.admin.role === 'super') {
       if (role !== 'retailer' && role !== 'staff') return res.status(400).json({ error: 'role must be retailer or staff' });
       if (!Number.isInteger(retailerId) || !db.prepare('SELECT id FROM retailers WHERE id=?').get(retailerId)) {
@@ -341,7 +343,8 @@ export function adminRouter(db) {
     res.json(rows.map(publicAdmin));
   });
 
-  const validDate = (v) => v === undefined || /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const validDate = (v) => v === undefined || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+    && !isNaN(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v);
 
   r.get('/reports/summary', requireCapability('view_reports'), (req, res) => {
     const { from, to } = req.query;
