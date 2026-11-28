@@ -138,3 +138,84 @@ test('/state offlineLockAfter: null, then earliest unpaid due + grace, additive'
   assert.equal((await st()).offlineLockAfter, null);
   srv.close();
 });
+
+test('sms-command: signed text matches independent HMAC, validation, isolation, no leaks, event', async () => {
+  const crypto = await import('node:crypto');
+  const { db, srv, post, get, mk } = await setup();
+  const a = await mk('A', '1');
+  const b = await mk('B', '2');
+  const r = await post(`/api/admin/devices/${a.deviceId}/sms-command`, a.RH, { cmd: 'LOCK' });
+  assert.equal(r.status, 200);
+  const out = await r.json();
+  const m = out.text.match(/^LOCKER:(LOCK):(\d+):([0-9a-f]{64})$/);
+  assert.ok(m, out.text);
+  assert.ok(Math.abs(Number(m[2]) - Date.now() / 1000) < 10);
+  const hash = db.prepare('SELECT sms_secret_hash FROM devices WHERE id=?').get(a.deviceId).sms_secret_hash;
+  assert.equal(hash, hashToken(a.enr.smsSecret));
+  // device-side derivation: key = sha256(rawSecret)
+  const expected = crypto.createHmac('sha256', hashToken(a.enr.smsSecret)).update(`LOCK:${m[2]}`).digest('hex');
+  assert.equal(m[3], expected);
+  const un = await (await post(`/api/admin/devices/${a.deviceId}/sms-command`, a.RH, { cmd: 'UNLOCK' })).json();
+  assert.match(un.text, /^LOCKER:UNLOCK:\d+:[0-9a-f]{64}$/);
+  assert.equal((await post(`/api/admin/devices/${a.deviceId}/sms-command`, a.RH, { cmd: 'FOO' })).status, 400);
+  assert.equal((await post(`/api/admin/devices/${a.deviceId}/sms-command`, a.RH, {})).status, 400);
+  assert.equal((await post(`/api/admin/devices/${a.deviceId}/sms-command`, b.RH, { cmd: 'LOCK' })).status, 403);
+  assert.equal((await post('/api/admin/devices/9999/sms-command', a.RH, { cmd: 'LOCK' })).status, 404);
+  assert.equal((await post(`/api/admin/devices/${a.deviceId}/sms-command`, J, { cmd: 'LOCK' })).status, 401);
+  db.prepare('UPDATE devices SET sms_secret_hash=NULL WHERE id=?').run(b.deviceId);
+  assert.equal((await post(`/api/admin/devices/${b.deviceId}/sms-command`, b.RH, { cmd: 'LOCK' })).status, 409);
+  const ev = db.prepare("SELECT detail_json FROM events WHERE device_id=? AND kind='sms_command_issued'").all(a.deviceId);
+  assert.equal(ev.length, 2);
+  assert.ok(!ev[0].detail_json.includes(m[3]));
+  assert.deepEqual(JSON.parse(ev[0].detail_json), { cmd: 'LOCK' });
+  const bodies = [JSON.stringify(await (await get('/api/admin/devices', a.RH)).json()),
+    JSON.stringify(await (await get(`/api/admin/devices/${a.deviceId}/locations`, a.RH)).json())];
+  for (const body of bodies) {
+    assert.ok(!body.includes(hash));
+    assert.ok(!body.includes(a.enr.smsSecret));
+  }
+  srv.close();
+});
+
+test('location: negative accuracy rejected, report is a heartbeat', async () => {
+  const { db, srv, post, mk } = await setup();
+  const a = await mk('A', '1');
+  assert.equal((await post('/api/device/location', a.DH, { lat: 1, lng: 2, accuracy: -1 })).status, 400);
+  assert.equal(db.prepare('SELECT online_last_seen FROM devices WHERE id=?').get(a.deviceId).online_last_seen, null);
+  assert.equal((await post('/api/device/location', a.DH, { lat: 1, lng: 2, accuracy: 0 })).status, 200);
+  const seen = db.prepare('SELECT online_last_seen s, last_loc_at l FROM devices WHERE id=?').get(a.deviceId);
+  assert.ok(seen.s); assert.equal(seen.s, seen.l);
+  srv.close();
+});
+
+test('offlineLockAfter: overdue is in the past, manual unlock skips, disabled is null', async () => {
+  const { db, srv, post, get, mk, SH } = await setup();
+  const a = await mk('A', '1');
+  const st = async () => (await get('/api/device/state', a.DH)).json();
+  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  // overdue device: first instalment due ~40 days ago (start 3 months ago + 1 month = ~2 months back)
+  db.prepare("UPDATE settings SET value='1' WHERE key='auto_lock_enabled'").run();
+  db.prepare("UPDATE settings SET value='3' WHERE key='auto_lock_grace_days'").run();
+  await post(`/api/admin/devices/${a.deviceId}/plan`, SH, { totalPrice: 3000, downPayment: 0, instalmentAmount: 1000, months: 3, startDate: day(-70) });
+  const insts = db.prepare('SELECT * FROM instalments ORDER BY seq').all();
+  const first = new Date(insts[0].due_date + 'T00:00:00Z').getTime() + 3 * 86400000;
+  const second = new Date(insts[1].due_date + 'T00:00:00Z').getTime() + 3 * 86400000;
+  assert.ok(first < Date.now());
+  const s1 = await st();
+  assert.equal(s1.offlineLockAfter, new Date(first).toISOString());
+  assert.ok(new Date(s1.offlineLockAfter).getTime() < Date.now());
+  // manual unlock after the first threshold: that instalment is skipped
+  db.prepare('UPDATE devices SET manual_unlock_at=? WHERE id=?').run(new Date(first + 1000).toISOString(), a.deviceId);
+  assert.equal((await st()).offlineLockAfter, new Date(second).toISOString());
+  // unlock exactly at the threshold also skips it (<= since)
+  db.prepare('UPDATE devices SET manual_unlock_at=? WHERE id=?').run(new Date(first).toISOString(), a.deviceId);
+  assert.equal((await st()).offlineLockAfter, new Date(second).toISOString());
+  // unlock after every threshold: null
+  db.prepare('UPDATE devices SET manual_unlock_at=? WHERE id=?').run(new Date(Date.now() + 400 * 86400000).toISOString(), a.deviceId);
+  assert.equal((await st()).offlineLockAfter, null);
+  // auto-lock disabled: null
+  db.prepare('UPDATE devices SET manual_unlock_at=NULL WHERE id=?').run(a.deviceId);
+  db.prepare("UPDATE settings SET value='0' WHERE key='auto_lock_enabled'").run();
+  assert.equal((await st()).offlineLockAfter, null);
+  srv.close();
+});

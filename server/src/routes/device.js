@@ -100,7 +100,7 @@ export function deviceRouter(db) {
     if (!num(lat) || !num(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
       return res.status(400).json({ error: 'invalid location' });
     }
-    if (accuracy != null && !num(accuracy)) return res.status(400).json({ error: 'invalid accuracy' });
+    if (accuracy != null && (!num(accuracy) || accuracy < 0)) return res.status(400).json({ error: 'invalid accuracy' });
     storeLocation(db, req.device.id, { lat, lng, accuracy: accuracy ?? null });
     res.json({ ok: true });
   });

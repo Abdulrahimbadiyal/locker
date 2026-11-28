@@ -140,6 +140,19 @@ export function adminRouter(db) {
       .all(dev.id, LOCATION_HISTORY_CAP));
   });
 
+  // Signed SMS command for offline lock/unlock. The HMAC key is the stored sms_secret_hash
+  // (the device derives it as sha256(rawSmsSecret)); ts gives the device replay protection.
+  r.post('/devices/:id/sms-command', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const cmd = req.body?.cmd;
+    if (cmd !== 'LOCK' && cmd !== 'UNLOCK') return res.status(400).json({ error: 'cmd must be LOCK or UNLOCK' });
+    if (!dev.sms_secret_hash) return res.status(409).json({ error: 'device has no sms secret (not enrolled)' });
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = crypto.createHmac('sha256', dev.sms_secret_hash).update(`${cmd}:${ts}`).digest('hex');
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'sms_command_issued', detail: { cmd } });
+    res.json({ text: `LOCKER:${cmd}:${ts}:${sig}` });
+  });
+
   r.get('/devices/:id/instalments', (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
     const plan = db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(dev.id);
