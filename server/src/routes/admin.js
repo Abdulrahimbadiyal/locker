@@ -1,6 +1,8 @@
 import express from 'express';
+import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { requireAdmin } from '../auth.js';
+import { requireCapability } from '../services/capabilities.js';
 import { buildSchedule } from '../services/emi.js';
 import { logEvent, enqueue } from '../services/commands.js';
 import { settleInstalment, createPaymentLink } from '../services/payments.js';
@@ -34,7 +36,7 @@ export function adminRouter(db) {
     res.json(db.prepare('SELECT * FROM retailers ORDER BY id').all());
   });
 
-  r.post('/license-keys', (req, res) => {
+  r.post('/license-keys', requireCapability('manage_license_keys'), (req, res) => {
     if (req.admin.role !== 'super') return res.status(403).json({ error: 'super only' });
     const { retailerId, count = 1 } = req.body || {};
     if (!retailerId) return res.status(400).json({ error: 'retailerId required' });
@@ -58,7 +60,7 @@ export function adminRouter(db) {
     res.json(rows);
   });
 
-  r.post('/devices', (req, res) => {
+  r.post('/devices', requireCapability('create_device'), (req, res) => {
     const { licenseKey, imei, model, phoneNumber, lockMessage, contactNumber } = req.body || {};
     if (!licenseKey) return res.status(400).json({ error: 'licenseKey required' });
     const key = db.prepare("SELECT * FROM license_keys WHERE key=?").get(licenseKey);
@@ -95,7 +97,7 @@ export function adminRouter(db) {
     }));
   });
 
-  r.post('/devices/:id/plan', (req, res) => {
+  r.post('/devices/:id/plan', requireCapability('create_plan'), (req, res) => {
     const id = Number(req.params.id);
     const dev = db.prepare('SELECT * FROM devices WHERE id=?').get(id);
     if (!dev) return res.status(404).json({ error: 'no device' });
@@ -142,7 +144,7 @@ export function adminRouter(db) {
 
   // Signed SMS command for offline lock/unlock. The HMAC key is the stored sms_secret_hash
   // (the device derives it as sha256(rawSmsSecret)); ts gives the device replay protection.
-  r.post('/devices/:id/sms-command', (req, res) => {
+  r.post('/devices/:id/sms-command', requireCapability('sms_command'), (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
     const cmd = req.body?.cmd;
     if (cmd !== 'LOCK' && cmd !== 'UNLOCK') return res.status(400).json({ error: 'cmd must be LOCK or UNLOCK' });
@@ -169,7 +171,7 @@ export function adminRouter(db) {
     res.json(getPolicy(db, dev.id));
   });
 
-  r.post('/devices/:id/app-policy', (req, res) => {
+  r.post('/devices/:id/app-policy', requireCapability('set_app_policy'), (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
     const { blockedPackages, cameraDisabled } = req.body || {};
     if (!Array.isArray(blockedPackages)) return res.status(400).json({ error: 'blockedPackages must be an array' });
@@ -191,7 +193,7 @@ export function adminRouter(db) {
     res.json(getRestrictions(db, dev.id));
   });
 
-  r.post('/devices/:id/restrictions', (req, res) => {
+  r.post('/devices/:id/restrictions', requireCapability('set_restrictions'), (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
     let stored;
     try { stored = setRestrictions(db, dev.id, req.body); } catch (e) { return res.status(400).json({ error: e.message }); }
@@ -239,7 +241,7 @@ export function adminRouter(db) {
     res.json(scope ? s : { autoLockEnabled: s.global.autoLockEnabled, graceDays: s.global.graceDays, scope: 'global' });
   });
 
-  r.put('/automation-settings', (req, res) => {
+  r.put('/automation-settings', requireCapability('set_automation'), (req, res) => {
     const { autoLockEnabled, graceDays } = req.body || {};
     if (typeof autoLockEnabled !== 'boolean' || !Number.isInteger(graceDays) || graceDays < 0 || graceDays > 365) {
       return res.status(400).json({ error: 'autoLockEnabled boolean and graceDays 0..365 required' });
@@ -257,7 +259,7 @@ export function adminRouter(db) {
     res.json({ ok: true, autoLockEnabled, graceDays });
   });
 
-  r.post('/run-automation', (req, res) => {
+  r.post('/run-automation', requireCapability('run_automation'), (req, res) => {
     const scope = scopeRetailer(req);
     res.json(runAll(db, new Date(), scope));
   });
@@ -303,6 +305,92 @@ export function adminRouter(db) {
   r.get('/devices/:id/notifications', (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
     res.json(db.prepare('SELECT * FROM notifications WHERE device_id=? ORDER BY id DESC').all(dev.id));
+  });
+
+  // ---- Phase 6: admin management and reports ----
+  const publicAdmin = ({ password_hash, ...a }) => a;
+
+  r.post('/admins', requireCapability('manage_admins'), (req, res) => {
+    const { email, password } = req.body || {};
+    let { role, retailerId } = req.body || {};
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'email and password required' });
+    }
+    if (req.admin.role === 'super') {
+      if (role !== 'retailer' && role !== 'staff') return res.status(400).json({ error: 'role must be retailer or staff' });
+      if (!Number.isInteger(retailerId) || !db.prepare('SELECT id FROM retailers WHERE id=?').get(retailerId)) {
+        return res.status(400).json({ error: 'valid retailerId required' });
+      }
+    } else {
+      if (req.admin.retailerId == null) return res.status(403).json({ error: 'no retailer' });
+      role = 'staff';
+      retailerId = req.admin.retailerId;
+    }
+    if (db.prepare('SELECT id FROM admins WHERE email=?').get(email)) return res.status(409).json({ error: 'email already exists' });
+    const info = db.prepare('INSERT INTO admins(retailer_id,email,password_hash,role,created_at) VALUES(?,?,?,?,?)')
+      .run(retailerId, email, bcrypt.hashSync(password, 10), role, new Date().toISOString());
+    logEvent(db, { actor: `admin:${req.admin.id}`, kind: 'admin_created', detail: { adminId: Number(info.lastInsertRowid), role, retailerId } });
+    res.status(201).json({ id: Number(info.lastInsertRowid), email, role, retailerId });
+  });
+
+  r.get('/admins', requireCapability('manage_admins'), (req, res) => {
+    const scope = scopeRetailer(req);
+    const rows = scope
+      ? db.prepare('SELECT * FROM admins WHERE retailer_id=? ORDER BY id').all(scope)
+      : db.prepare('SELECT * FROM admins ORDER BY id').all();
+    res.json(rows.map(publicAdmin));
+  });
+
+  const validDate = (v) => v === undefined || /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+  r.get('/reports/summary', requireCapability('view_reports'), (req, res) => {
+    const { from, to } = req.query;
+    if (!validDate(from) || !validDate(to)) return res.status(400).json({ error: 'from/to must be YYYY-MM-DD' });
+    const scope = scopeRetailer(req);
+    const devs = scope
+      ? db.prepare('SELECT * FROM devices WHERE retailer_id=?').all(scope)
+      : db.prepare('SELECT * FROM devices').all();
+    const ids = devs.map(d => d.id);
+    const now = Date.now();
+    const today = new Date().toISOString().slice(0, 10);
+    const insts = ids.length
+      ? db.prepare(`SELECT i.*, p.device_id FROM instalments i JOIN emi_plans p ON p.id=i.plan_id
+          WHERE p.device_id IN (${ids.map(() => '?').join(',')})`).all(...ids)
+      : [];
+    const overdueDevices = new Set(insts.filter(i => !i.paid_at && i.due_date < today).map(i => i.device_id));
+    const outstanding = insts.filter(i => !i.paid_at).reduce((s, i) => s + i.amount, 0);
+    const collections = insts.filter(i => {
+      if (!i.paid_at) return false;
+      const day = i.paid_at.slice(0, 10);
+      return (!from || day >= from) && (!to || day <= to);
+    }).reduce((s, i) => s + i.amount, 0);
+    res.json({
+      total: devs.length,
+      locked: devs.filter(d => d.status === 'locked').length,
+      unlocked: devs.filter(d => d.status !== 'locked').length,
+      online: devs.filter(d => d.online_last_seen && now - new Date(d.online_last_seen) < 120000).length,
+      overdue: overdueDevices.size,
+      outstandingBalance: outstanding,
+      collections,
+      range: { from: from || null, to: to || null },
+    });
+  });
+
+  r.get('/reports/events', requireCapability('view_reports'), (req, res) => {
+    const { deviceId, kind, from, to } = req.query;
+    if (!validDate(from) || !validDate(to)) return res.status(400).json({ error: 'from/to must be YYYY-MM-DD' });
+    if (deviceId !== undefined && !/^\d+$/.test(deviceId)) return res.status(400).json({ error: 'invalid deviceId' });
+    const where = []; const args = [];
+    const scope = scopeRetailer(req);
+    if (scope) { where.push('e.device_id IN (SELECT id FROM devices WHERE retailer_id=?)'); args.push(scope); }
+    if (deviceId !== undefined) { where.push('e.device_id=?'); args.push(Number(deviceId)); }
+    if (kind) { where.push('e.kind=?'); args.push(String(kind)); }
+    if (from) { where.push('e.created_at >= ?'); args.push(from); }
+    if (to) { where.push('e.created_at < ?'); args.push(new Date(new Date(to).getTime() + 86400000).toISOString().slice(0, 10)); }
+    const rows = db.prepare(`SELECT e.* FROM events e ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      ORDER BY e.id DESC LIMIT 200`).all(...args);
+    res.json(rows.map(e => ({ id: e.id, deviceId: e.device_id, actor: e.actor, kind: e.kind,
+      detail: e.detail_json ? JSON.parse(e.detail_json) : null, createdAt: e.created_at })));
   });
 
   return r;
