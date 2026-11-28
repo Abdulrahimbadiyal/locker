@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, paiseToRupees } from '../api.js';
 import Retailers from './Retailers.jsx';
 import EnrolDevice from './EnrolDevice.jsx';
+import AppPolicy from './AppPolicy.jsx';
 
 const ErrLine = ({ err }) => (err ? <div style={{ color: '#b00020', fontSize: 13, margin: '6px 0' }}>{err}</div> : null);
 
@@ -31,6 +32,7 @@ export default function Dashboard({ admin, onLogout }) {
   const [tab, setTab] = useState('devices');
   const [devices, setDevices] = useState([]);
   const [open, setOpen] = useState(null);
+  const [appsFor, setAppsFor] = useState(null);
   const [err, setErr] = useState('');
   const reload = async () => {
     try { setDevices(await api.listDevices()); setErr(''); }
@@ -55,7 +57,10 @@ export default function Dashboard({ admin, onLogout }) {
       <ErrLine err={err} />
       {tab === 'retailers' && <Retailers />}
       {tab === 'enrol' && <EnrolDevice onDone={() => { setTab('devices'); reload(); }} />}
-      {tab === 'devices' && (
+      {tab === 'devices' && appsFor !== null && (
+        <AppPolicy deviceId={appsFor} onBack={() => { setAppsFor(null); reload(); }} onLogout={onLogout} />
+      )}
+      {tab === 'devices' && appsFor === null && (
         <table border="1" cellPadding="6" style={{ width: '100%', marginTop: 12, borderCollapse: 'collapse' }}>
           <thead><tr><th>ID</th><th>Model</th><th>Phone</th><th>Online</th><th>Locked</th><th>Next due</th><th>Balance</th><th>Actions</th></tr></thead>
           <tbody>
@@ -64,7 +69,9 @@ export default function Dashboard({ admin, onLogout }) {
                 <tr>
                   <td>{d.id}</td><td>{d.model}</td><td>{d.phone_number}</td>
                   <td>{d.online ? 'online' : 'offline'}</td>
-                  <td>{d.locked ? 'LOCKED' : 'unlocked'}</td>
+                  <td>
+                    {d.locked ? 'LOCKED' : 'unlocked'}
+                  </td>
                   <td>{d.nextDue || '-'}</td>
                   <td>{d.balance ? paiseToRupees(d.balance) : 0}</td>
                   <td>
