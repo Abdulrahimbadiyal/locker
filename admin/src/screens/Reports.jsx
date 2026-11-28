@@ -1,6 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { api, paiseToRupees } from '../api.js';
 
+// Maps the server shapes (camelCase) to what the screen shows.
+export function summaryTiles(s) {
+  return [
+    ['Total devices', s.total], ['Locked', s.locked], ['Unlocked', s.unlocked],
+    ['Online', s.online], ['Overdue', s.overdue],
+    ['Outstanding', paiseToRupees(s.outstandingBalance)], ['Collections', paiseToRupees(s.collections)]
+  ];
+}
+
+export function eventRow(ev) {
+  return {
+    time: ev.createdAt, device: ev.deviceId ?? '-', actor: ev.actor, kind: ev.kind,
+    detail: ev.detail == null ? '' : JSON.stringify(ev.detail)
+  };
+}
+
 const Tile = ({ label, value }) => (
   <div style={{ border: '1px solid #ccc', padding: '8px 14px', minWidth: 110 }}>
     <div style={{ fontSize: 12, color: '#555' }}>{label}</div>
@@ -31,18 +47,12 @@ export default function Reports({ onLogout }) {
       </div>
       {summary && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-          <Tile label="Total devices" value={summary.total} />
-          <Tile label="Locked" value={summary.locked} />
-          <Tile label="Unlocked" value={summary.unlocked} />
-          <Tile label="Online" value={summary.online} />
-          <Tile label="Overdue" value={summary.overdue} />
-          <Tile label="Outstanding" value={paiseToRupees(summary.outstanding)} />
-          <Tile label="Collections" value={paiseToRupees(summary.collections)} />
+          {summaryTiles(summary).map(([l, v]) => <Tile key={l} label={l} value={v} />)}
         </div>
       )}
       <h3>Events</h3>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <input placeholder="device id" value={filter.deviceId} onChange={setF('deviceId')} style={{ width: 90 }} />
+        <input placeholder="device id" inputMode="numeric" value={filter.deviceId} onChange={e => setFilter({ ...filter, deviceId: e.target.value.replace(/\D/g, '') })} style={{ width: 90 }} />
         <input placeholder="kind" value={filter.kind} onChange={setF('kind')} />
         <label>From <input type="date" value={filter.from} onChange={setF('from')} /></label>
         <label>To <input type="date" value={filter.to} onChange={setF('to')} /></label>
@@ -51,12 +61,12 @@ export default function Reports({ onLogout }) {
       <table border="1" cellPadding="6" style={{ width: '100%', marginTop: 12, borderCollapse: 'collapse' }}>
         <thead><tr><th>Time</th><th>Kind</th><th>Device</th><th>Actor</th><th>Detail</th></tr></thead>
         <tbody>
-          {events.map(ev => (
+          {events.map(ev => { const row = eventRow(ev); return (
             <tr key={ev.id}>
-              <td>{ev.created_at}</td><td>{ev.kind}</td><td>{ev.device_id ?? '-'}</td><td>{ev.actor}</td>
-              <td style={{ fontSize: 12 }}><code>{ev.detail_json || ''}</code></td>
+              <td>{row.time}</td><td>{row.kind}</td><td>{row.device}</td><td>{row.actor}</td>
+              <td style={{ fontSize: 12 }}><code>{row.detail}</code></td>
             </tr>
-          ))}
+          ); })}
           {!events.length && <tr><td colSpan="5"><em>No events</em></td></tr>}
         </tbody>
       </table>
