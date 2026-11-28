@@ -5,10 +5,23 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 
 class LockController(private val context: Context) {
+  companion object {
+    // Must match DENYLIST in server/src/services/apppolicy.js
+    private val DENYLIST = setOf(
+      "com.android.dialer", "com.google.android.dialer", "com.android.phone", "com.android.server.telecom",
+      "com.android.settings",
+      "com.android.launcher", "com.android.launcher3", "com.google.android.apps.nexuslauncher",
+      "com.locker.locker_app"
+    )
+    // Packages we currently have suspended. In the companion so it survives new controller instances.
+    @Volatile private var suspended: Set<String> = emptySet()
+  }
+
   private val dpm get() = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
   private val admin get() = ComponentName(context, LockerAdminReceiver::class.java)
 
@@ -41,4 +54,28 @@ class LockController(private val context: Context) {
   }
 
   fun deviceModel(): String = Build.MODEL ?: ""
+
+  fun listInstalledApps(): List<Map<String, Any>> {
+    val pm = context.packageManager
+    return pm.getInstalledApplications(0).map { ai ->
+      mapOf(
+        "package" to ai.packageName,
+        "label" to pm.getApplicationLabel(ai).toString(),
+        "system" to ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
+      )
+    }
+  }
+
+  @Synchronized
+  fun applyAppPolicy(blocked: List<String>, cameraDisabled: Boolean) {
+    val desired = blocked.filter { it !in DENYLIST }.toSet()
+    try {
+      val toUnsuspend = (suspended - desired).toTypedArray()
+      val toSuspend = (desired - suspended).toTypedArray()
+      if (toUnsuspend.isNotEmpty()) dpm.setPackagesSuspended(admin, toUnsuspend, false)
+      if (toSuspend.isNotEmpty()) dpm.setPackagesSuspended(admin, toSuspend, true)
+      suspended = desired
+    } catch (e: Exception) { /* not device owner: leave suspended set unchanged */ }
+    try { dpm.setCameraDisabled(admin, cameraDisabled) } catch (e: Exception) { /* best effort */ }
+  }
 }
