@@ -4,14 +4,15 @@ import 'api.dart';
 import 'lock_bridge.dart';
 
 class EnrolScreen extends StatefulWidget {
-  final DeviceApi api;
-  final void Function(String token, String lockMessage, String contact) onEnrolled;
-  const EnrolScreen({super.key, required this.api, required this.onEnrolled});
+  final String initialBase;
+  final void Function(String base, String token, String lockMessage, String contact) onEnrolled;
+  const EnrolScreen({super.key, required this.initialBase, required this.onEnrolled});
   @override
   State<EnrolScreen> createState() => _EnrolScreenState();
 }
 
 class _EnrolScreenState extends State<EnrolScreen> {
+  late final TextEditingController server = TextEditingController(text: widget.initialBase);
   final code = TextEditingController();
   final name = TextEditingController();
   bool agreed = false;
@@ -19,14 +20,16 @@ class _EnrolScreenState extends State<EnrolScreen> {
 
   Future<void> _enrol() async {
     setState(() => error = null);
+    final base = server.text.trim();
     try {
       final info = await LockBridge().deviceInfo();
-      final r = await widget.api.enrol(
+      final api = DeviceApi(base);
+      final r = await api.enrol(
         licenseKey: code.text.trim(), imei: (info['imei'] ?? '').toString(),
         model: (info['model'] ?? '').toString(), phoneNumber: '',
         customerName: name.text.trim(), signatureText: name.text.trim());
       await const FlutterSecureStorage().write(key: 'device_token', value: r['deviceToken']);
-      widget.onEnrolled(r['deviceToken'], (r['lockMessage'] ?? 'EMI overdue').toString(), (r['contactNumber'] ?? '').toString());
+      widget.onEnrolled(base, r['deviceToken'], (r['lockMessage'] ?? 'EMI overdue').toString(), (r['contactNumber'] ?? '').toString());
     } catch (e) { setState(() => error = e.toString()); }
   }
 
@@ -34,6 +37,8 @@ class _EnrolScreenState extends State<EnrolScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Activate device')),
     body: Padding(padding: const EdgeInsets.all(16), child: ListView(children: [
+      TextField(controller: server, keyboardType: TextInputType.url, autocorrect: false,
+        decoration: const InputDecoration(labelText: 'Server URL', hintText: 'http://192.168.0.103:4000')),
       TextField(controller: code, decoration: const InputDecoration(labelText: 'Activation code')),
       TextField(controller: name, decoration: const InputDecoration(labelText: 'Your name')),
       const SizedBox(height: 12),

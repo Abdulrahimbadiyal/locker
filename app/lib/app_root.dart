@@ -17,10 +17,11 @@ class AppRoot extends StatefulWidget {
 
 class _AppRootState extends State<AppRoot> {
   final state = AppState();
-  final api = DeviceApi(apiBase);
+  DeviceApi api = DeviceApi(apiBase);
   final bridge = LockBridge();
   Timer? _timer;
   bool _restoring = true;
+  String _base = apiBase;
 
   @override
   void initState() {
@@ -31,6 +32,10 @@ class _AppRootState extends State<AppRoot> {
   }
 
   Future<void> _restoreSession() async {
+    try {
+      final savedBase = await const FlutterSecureStorage().read(key: 'server_url');
+      if (savedBase != null && savedBase.isNotEmpty) { _base = savedBase; api = DeviceApi(savedBase); }
+    } catch (_) {/* storage unavailable: keep default base */}
     try {
       final t = await const FlutterSecureStorage().read(key: 'device_token');
       if (t != null && t.isNotEmpty) {
@@ -96,7 +101,12 @@ class _AppRootState extends State<AppRoot> {
   @override
   Widget build(BuildContext context) {
     if (_restoring) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    if (state.token == null) return EnrolScreen(api: api, onEnrolled: (t, msg, contact) { state.setSession(t, message: msg, contactNumber: contact); _poll(); });
+    if (state.token == null) return EnrolScreen(initialBase: _base, onEnrolled: (base, t, msg, contact) async {
+      try { await const FlutterSecureStorage().write(key: 'server_url', value: base); } catch (_) {/* best effort */}
+      setState(() { _base = base; api = DeviceApi(base); });
+      state.setSession(t, message: msg, contactNumber: contact);
+      _poll();
+    });
     if (state.locked) return LockScreen(message: state.lockMessage, contact: state.contact);
     return StatusScreen(contact: state.contact);
   }

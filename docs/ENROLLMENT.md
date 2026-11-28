@@ -6,9 +6,11 @@ the `app-debug-apk` artifact, and sideload `app-debug.apk` onto the phone
 (allow install from unknown sources).
 
 ## Point the app at your backend
-The APK is built with `API_BASE`. Set the repo variable `API_BASE` (Settings,
-Actions, Variables) to a URL the phone can reach (a tunnel to your Mac, or a
-deployed server). Rebuild by pushing.
+The Activate screen has a `Server URL` field, pre-filled with the build-time
+`API_BASE` default. On the same WiFi as the Mac, type the Mac's LAN URL (for
+example `http://192.168.0.103:4000`); the app remembers it. So one APK works
+against any reachable backend with no rebuild. The build-time `API_BASE` repo
+variable (Settings, Actions, Variables) only sets the default pre-fill.
 
 ## Full (un-dismissable) lock: Device Owner
 On a factory-reset phone with no accounts, with the APK installed:
