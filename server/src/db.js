@@ -48,6 +48,20 @@ CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, device_id INTEGER REFERENCES devices(id),
   actor TEXT, kind TEXT NOT NULL, detail_json TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS device_apps (
+  device_id INTEGER NOT NULL,
+  package TEXT NOT NULL,
+  label TEXT,
+  is_system INTEGER NOT NULL DEFAULT 0,
+  reported_at TEXT NOT NULL,
+  PRIMARY KEY (device_id, package)
+);
+CREATE TABLE IF NOT EXISTS blocked_apps (
+  device_id INTEGER NOT NULL,
+  package TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (device_id, package)
+);
 `;
 
 // Driver: Node's built-in node:sqlite (better-sqlite3 failed to compile on Node 26).
@@ -82,6 +96,10 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
   db.exec(SCHEMA);
   for (const col of ['reported_locked INTEGER', 'reported_at TEXT']) {
     try { db.exec(`ALTER TABLE devices ADD COLUMN ${col}`); } catch (e) { /* already exists */ }
+  }
+  const devCols = db.prepare('PRAGMA table_info(devices)').all().map(c => c.name);
+  if (!devCols.includes('camera_disabled')) {
+    db.exec('ALTER TABLE devices ADD COLUMN camera_disabled INTEGER NOT NULL DEFAULT 0');
   }
   return db;
 }
