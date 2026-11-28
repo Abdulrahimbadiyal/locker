@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS instalments (
 );
 CREATE TABLE IF NOT EXISTS commands (
   id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id),
-  type TEXT NOT NULL CHECK(type IN ('LOCK','UNLOCK','PING')), payload_json TEXT,
+  type TEXT NOT NULL CHECK(type IN ('LOCK','UNLOCK','PING','REMIND','ALARM','SET_MESSAGE')), payload_json TEXT,
   status TEXT NOT NULL CHECK(status IN ('pending','sent','acked')) DEFAULT 'pending',
   created_at TEXT NOT NULL, acked_at TEXT, result_json TEXT
 );
@@ -61,6 +61,18 @@ CREATE TABLE IF NOT EXISTS blocked_apps (
   package TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (device_id, package)
+);
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id),
+  instalment_id INTEGER REFERENCES instalments(id),
+  channel TEXT NOT NULL CHECK(channel IN ('push','sms')),
+  stage TEXT NOT NULL, template TEXT NOT NULL, data_json TEXT,
+  created_at TEXT NOT NULL, sent_at TEXT,
+  status TEXT NOT NULL CHECK(status IN ('pending','delivered','sent')) DEFAULT 'pending'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS notifications_inst_stage ON notifications(instalment_id, stage);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
 `;
 
@@ -100,6 +112,29 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
   const devCols = db.prepare('PRAGMA table_info(devices)').all().map(c => c.name);
   if (!devCols.includes('camera_disabled')) {
     db.exec('ALTER TABLE devices ADD COLUMN camera_disabled INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!devCols.includes('manual_unlock_at')) {
+    db.exec('ALTER TABLE devices ADD COLUMN manual_unlock_at TEXT');
+  }
+  // Phase 3: per-retailer automation overrides (NULL = inherit the global settings rows)
+  const retCols = db.prepare('PRAGMA table_info(retailers)').all().map(c => c.name);
+  if (!retCols.includes('auto_lock_enabled')) db.exec('ALTER TABLE retailers ADD COLUMN auto_lock_enabled INTEGER');
+  if (!retCols.includes('auto_lock_grace_days')) db.exec('ALTER TABLE retailers ADD COLUMN auto_lock_grace_days INTEGER');
+  db.exec("INSERT OR IGNORE INTO settings(key,value) VALUES('auto_lock_enabled','0'),('auto_lock_grace_days','3')");
+  // Phase 3: widen the commands.type CHECK (SQLite cannot alter a CHECK, so rebuild once)
+  const cmdSql = db.prepare("SELECT sql FROM sqlite_master WHERE name='commands'").get().sql;
+  if (!cmdSql.includes('REMIND')) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec(`ALTER TABLE commands RENAME TO commands_old;
+      CREATE TABLE commands (
+        id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id),
+        type TEXT NOT NULL CHECK(type IN ('LOCK','UNLOCK','PING','REMIND','ALARM','SET_MESSAGE')), payload_json TEXT,
+        status TEXT NOT NULL CHECK(status IN ('pending','sent','acked')) DEFAULT 'pending',
+        created_at TEXT NOT NULL, acked_at TEXT, result_json TEXT
+      );
+      INSERT INTO commands SELECT id,device_id,type,payload_json,status,created_at,acked_at,result_json FROM commands_old;
+      DROP TABLE commands_old;`);
+    db.exec('PRAGMA foreign_keys = ON');
   }
   return db;
 }
