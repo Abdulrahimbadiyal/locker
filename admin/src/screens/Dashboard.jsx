@@ -3,20 +3,27 @@ import { api, paiseToRupees } from '../api.js';
 import Retailers from './Retailers.jsx';
 import EnrolDevice from './EnrolDevice.jsx';
 
+const ErrLine = ({ err }) => (err ? <div style={{ color: '#b00020', fontSize: 13, margin: '6px 0' }}>{err}</div> : null);
+
 function Instalments({ deviceId, onPaid }) {
   const [rows, setRows] = useState([]);
-  const load = async () => { try { setRows(await api.getInstalments(deviceId)); } catch {} };
+  const [err, setErr] = useState('');
+  const load = async () => { try { setRows(await api.getInstalments(deviceId)); setErr(''); } catch (e) { setErr(e.message); } };
+  const pay = async (id) => { try { await api.pay(id); await load(); onPaid(); } catch (e) { setErr(e.message); } };
   useEffect(() => { load(); }, [deviceId]);
-  if (!rows.length) return <em>No instalments</em>;
+  if (!rows.length) return <><ErrLine err={err} /><em>No instalments</em></>;
   return (
+    <>
+    <ErrLine err={err} />
     <ul style={{ margin: 0, paddingLeft: 18 }}>
       {rows.map(i => (
         <li key={i.id}>
           #{i.seq} due {i.due_date}: {paiseToRupees(i.amount)} ({i.paid_at ? 'paid' : 'unpaid'}){' '}
-          {!i.paid_at && <button onClick={async () => { await api.pay(i.id); await load(); onPaid(); }}>Mark paid</button>}
+          {!i.paid_at && <button onClick={() => pay(i.id)}>Mark paid</button>}
         </li>
       ))}
     </ul>
+    </>
   );
 }
 
@@ -24,7 +31,15 @@ export default function Dashboard({ admin, onLogout }) {
   const [tab, setTab] = useState('devices');
   const [devices, setDevices] = useState([]);
   const [open, setOpen] = useState(null);
-  const reload = async () => { try { setDevices(await api.listDevices()); } catch {} };
+  const [err, setErr] = useState('');
+  const reload = async () => {
+    try { setDevices(await api.listDevices()); setErr(''); }
+    catch (e) { if (e.status === 401) onLogout(); else setErr(e.message); }
+  };
+  const act = (fn, id) => async () => {
+    try { await fn(id); setErr(''); } catch (e) { setErr(e.message); }
+    reload();
+  };
   useEffect(() => { reload(); const t = setInterval(reload, 10000); return () => clearInterval(t); }, []);
   return (
     <div style={{ fontFamily: 'system-ui', maxWidth: 900, margin: '20px auto', padding: 12 }}>
@@ -37,6 +52,7 @@ export default function Dashboard({ admin, onLogout }) {
           <button onClick={onLogout}>Logout</button>
         </nav>
       </header>
+      <ErrLine err={err} />
       {tab === 'retailers' && <Retailers />}
       {tab === 'enrol' && <EnrolDevice onDone={() => { setTab('devices'); reload(); }} />}
       {tab === 'devices' && (
@@ -52,8 +68,8 @@ export default function Dashboard({ admin, onLogout }) {
                   <td>{d.nextDue || '-'}</td>
                   <td>{d.balance ? paiseToRupees(d.balance) : 0}</td>
                   <td>
-                    <button onClick={async () => { await api.lock(d.id); reload(); }}>Lock</button>
-                    <button onClick={async () => { await api.unlock(d.id); reload(); }}>Unlock</button>
+                    <button onClick={act(api.lock, d.id)}>Lock</button>
+                    <button onClick={act(api.unlock, d.id)}>Unlock</button>
                     <button onClick={() => setOpen(open === d.id ? null : d.id)}>Instalments</button>
                   </td>
                 </tr>
