@@ -31,5 +31,9 @@ export const api = {
   getInstalments: (id) => req('GET', `/api/admin/devices/${id}/instalments`),
   lock: (id) => req('POST', `/api/admin/devices/${id}/lock`),
   unlock: (id) => req('POST', `/api/admin/devices/${id}/unlock`),
+  deviceApps: (id) => req('GET', `/api/admin/devices/${id}/apps`),
+  getAppPolicy: (id) => req('GET', `/api/admin/devices/${id}/app-policy`),
+  setAppPolicy: (id, blockedPackages, cameraDisabled) =>
+    req('POST', `/api/admin/devices/${id}/app-policy`, { blockedPackages, cameraDisabled }),
   pay: (instalmentId) => req('POST', `/api/admin/instalments/${instalmentId}/pay`)
 };

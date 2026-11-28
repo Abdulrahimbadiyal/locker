@@ -18,3 +18,22 @@ describe('api.login', () => {
     expect(await api.login('a', 'b')).toEqual({ role: 'super' });
   });
 });
+
+describe('app policy api', () => {
+  it('setAppPolicy posts to the app-policy endpoint', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    await api.setAppPolicy(7, ['com.instagram.android'], true);
+    const [url, opts] = global.fetch.mock.calls[0];
+    expect(url).toBe('/api/admin/devices/7/app-policy');
+    expect(opts.method).toBe('POST');
+    expect(JSON.parse(opts.body)).toEqual({ blockedPackages: ['com.instagram.android'], cameraDisabled: true });
+  });
+  it('deviceApps and getAppPolicy use GET on the right urls', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ([]) });
+    await api.deviceApps(7);
+    await api.getAppPolicy(7);
+    expect(global.fetch.mock.calls[0][0]).toBe('/api/admin/devices/7/apps');
+    expect(global.fetch.mock.calls[1][0]).toBe('/api/admin/devices/7/app-policy');
+    expect(global.fetch.mock.calls[0][1].method).toBe('GET');
+  });
+});
