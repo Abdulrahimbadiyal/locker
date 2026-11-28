@@ -18,5 +18,11 @@ Without Device Owner the lock still shows but is dismissible (fine for a demo).
 ## Compliance
 Activation records the customer's consent. Emergency calls are never blocked.
 
+## Emergency calling
+Under full Device-Owner lock-task, emergency dialing must be verified on a real
+device (the lock-task allowlist includes the default dialer and the global
+actions and keyguard features, best effort). The default dismissible overlay
+lock always allows emergency calls.
+
 ## Cleartext HTTP
 The debug APK allows cleartext HTTP so the phone can reach an http dev server. Production builds must use https and drop `usesCleartextTraffic`.

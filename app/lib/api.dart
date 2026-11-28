@@ -63,6 +63,11 @@ class DeviceApi {
     await _json(r);
   }
 
+  Future<Map<String, dynamic>> getState(String token) async {
+    final r = await _c.get(Uri.parse('$base/api/device/state'), headers: _auth(token));
+    return _json(r);
+  }
+
   Future<void> reportStatus(String token, {required bool locked, required bool deviceOwner}) async {
     final r = await _c.post(Uri.parse('$base/api/device/status'),
         headers: _auth(token), body: jsonEncode({'locked': locked, 'deviceOwner': deviceOwner, 'appVersion': appVersion}));

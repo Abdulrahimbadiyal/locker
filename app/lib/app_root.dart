@@ -35,11 +35,42 @@ class _AppRootState extends State<AppRoot> {
       final t = await const FlutterSecureStorage().read(key: 'device_token');
       if (t != null && t.isNotEmpty) {
         state.setSession(t);
+        final l = await const FlutterSecureStorage().read(key: 'locked');
+        state.locked = l == 'true';
       }
     } catch (_) {/* storage unavailable: fall through to enrol */}
     if (!mounted) return;
     setState(() => _restoring = false);
-    if (state.token != null) _poll();
+    if (state.token != null) {
+      if (state.locked) { try { await bridge.lock(state.lockMessage); } catch (_) {} }
+      await _syncState();
+      _poll();
+    }
+  }
+
+  Future<void> _persistLocked() async {
+    try {
+      await const FlutterSecureStorage().write(key: 'locked', value: state.locked ? 'true' : 'false');
+    } catch (_) {/* best effort */}
+  }
+
+  // Reconcile the device with the server's desired lock state. Idempotent, so the
+  // lock survives restarts and missed commands.
+  Future<void> _syncState() async {
+    final t = state.token;
+    if (t == null) return;
+    try {
+      final s = await api.getState(t);
+      final desired = s['locked'] == true;
+      final msg = s['lockMessage'];
+      final contact = s['contact'];
+      state.setSession(t,
+          message: msg is String && msg.isNotEmpty ? msg : null,
+          contactNumber: contact is String ? contact : null);
+      state.setLocked(desired);
+      if (desired) { await bridge.lock(state.lockMessage); } else { await bridge.unlock(); }
+      await _persistLocked();
+    } catch (_) {/* offline: keep last state */}
   }
 
   Future<void> _poll() async {
@@ -52,7 +83,9 @@ class _AppRootState extends State<AppRoot> {
         if (c.type == 'LOCK') { await bridge.lock(state.lockMessage); }
         if (c.type == 'UNLOCK') { await bridge.unlock(); }
         await api.ack(t, c.id, ok: true, detail: detail);
+        await _persistLocked();
       }
+      await _syncState();
       await api.reportStatus(t, locked: state.locked, deviceOwner: await bridge.isDeviceOwner());
     } catch (_) {/* offline: keep last state */}
   }

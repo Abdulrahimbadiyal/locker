@@ -14,6 +14,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setLocked(bool v) {
+    locked = v;
+    notifyListeners();
+  }
+
   String applyCommand(Command c) {
     switch (c.type) {
       case 'LOCK':

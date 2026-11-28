@@ -16,7 +16,15 @@ class LockController(private val context: Context) {
 
   fun applyLockPolicies(activity: Activity) {
     if (isDeviceOwner()) {
-      dpm.setLockTaskPackages(admin, arrayOf(context.packageName))
+      val pkgs = mutableListOf(context.packageName)
+      try {
+        val dial = context.packageManager.resolveActivity(Intent(Intent.ACTION_DIAL), 0)?.activityInfo?.packageName
+        if (dial != null && !pkgs.contains(dial)) pkgs.add(dial)
+      } catch (e: Exception) {}
+      dpm.setLockTaskPackages(admin, pkgs.toTypedArray())
+      if (Build.VERSION.SDK_INT >= 28) {
+        try { dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS or DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD) } catch (e: Exception) {}
+      }
       if (Build.VERSION.SDK_INT >= 21) activity.startLockTask()
     }
   }
