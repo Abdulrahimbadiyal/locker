@@ -4,6 +4,7 @@ import { api } from '../api.js';
 export default function Automation({ onLogout }) {
   const [enabled, setEnabled] = useState(false);
   const [grace, setGrace] = useState(0);
+  const [scope, setScope] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
@@ -17,6 +18,7 @@ export default function Automation({ onLogout }) {
         const s = await api.automationSettings();
         setEnabled(!!s.autoLockEnabled);
         setGrace(Number(s.graceDays) || 0);
+        setScope(s.scope === 'global' ? 'Global default (applies to all retailers)' : 'Settings for your retailer');
         setLoaded(true);
         setErr('');
       } catch (e) { fail(e); }
@@ -41,6 +43,7 @@ export default function Automation({ onLogout }) {
     <section style={{ marginTop: 12 }}>
       <h3>Automation</h3>
       {err && <div style={{ color: '#b00020', fontSize: 13, margin: '6px 0' }}>{err}</div>}
+      {scope && <p><strong>{scope}</strong></p>}
       {!loaded && !err && <p>Loading...</p>}
       {loaded && (
         <>

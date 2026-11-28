@@ -33,10 +33,10 @@ function Instalments({ deviceId, onPaid }) {
   );
 }
 
-function Notifications({ deviceId }) {
+function Notifications({ deviceId, refreshKey }) {
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState('');
-  useEffect(() => { api.deviceNotifications(deviceId).then(setRows).catch(e => setErr(e.message)); }, [deviceId]);
+  useEffect(() => { api.deviceNotifications(deviceId).then(setRows).catch(e => setErr(e.message)); }, [deviceId, refreshKey]);
   if (err) return <ErrLine err={err} />;
   if (rows === null) return <em>Loading notifications...</em>;
   if (!rows.length) return <em>No notifications</em>;
@@ -58,6 +58,7 @@ export default function Dashboard({ admin, onLogout }) {
   const [msgFor, setMsgFor] = useState(null);
   const [msgForm, setMsgForm] = useState({ lockMessage: '', contactNumber: '' });
   const [info, setInfo] = useState('');
+  const [notesKey, setNotesKey] = useState(0);
   const [err, setErr] = useState('');
   const reload = async () => {
     try { setDevices(await api.listDevices()); setErr(''); }
@@ -68,7 +69,7 @@ export default function Dashboard({ admin, onLogout }) {
     reload();
   };
   const cmd = (fn, id, label) => async () => {
-    try { await fn(id); setErr(''); setInfo(label + ' sent to device ' + id); } catch (e) { setErr(e.message); setInfo(''); }
+    try { await fn(id); setErr(''); setInfo(label + ' sent to device ' + id); setNotesKey(k => k + 1); } catch (e) { setErr(e.message); setInfo(''); }
   };
   const openMsg = (d) => { setMsgFor(msgFor === d.id ? null : d.id); setMsgForm({ lockMessage: d.lock_message || '', contactNumber: d.contact_number || '' }); };
   const sendMsg = async (id) => {
@@ -134,7 +135,7 @@ export default function Dashboard({ admin, onLogout }) {
                   </td></tr>
                 )}
                 {notesFor === d.id && (
-                  <tr><td colSpan="8"><Notifications deviceId={d.id} /></td></tr>
+                  <tr><td colSpan="8"><Notifications deviceId={d.id} refreshKey={notesKey} /></td></tr>
                 )}
                 {open === d.id && (
                   <tr><td colSpan="8"><Instalments deviceId={d.id} onPaid={reload} /></td></tr>

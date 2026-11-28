@@ -151,7 +151,7 @@
     { package: 'com.android.dialer', label: 'Phone', system: true },
     { package: 'com.android.settings', label: 'Settings', system: true }
   ];
-  var blockedPkgs = [], cameraOff = false, alarmOn = false, shown = [];
+  var blockedPkgs = [], cameraOff = false, alarmOn = false, alarmHold = null, shown = [];
   function renderNotifs() {
     document.getElementById('alarmbar').innerHTML = alarmOn ? '<div class="alarm">ALARM: device is ringing</div>' : '';
     document.getElementById('notifs').innerHTML = shown.map(function (n) {
@@ -163,6 +163,7 @@
     list.forEach(function (n) {
       chain = chain.then(function () {
         log('notification: ' + (n.title || '') + ' - ' + (n.body || '') + ' (' + (n.kind || '') + ', id ' + n.id + ')');
+        for (var k = 0; k < shown.length; k++) if (shown[k].id === n.id) { return api('/api/device/notifications/' + n.id + '/ack', { method: 'POST', body: '{}' }).catch(function () {}); }
         shown.push(n); if (shown.length > 3) shown.shift();
         renderNotifs();
         return api('/api/device/notifications/' + n.id + '/ack', { method: 'POST', body: '{}' })
@@ -248,7 +249,7 @@
       blockedPkgs = nb; cameraOff = nc;
       var na = s.alarm === true;
       if (na !== alarmOn) { log('alarm -> ' + (na ? 'RINGING' : 'stopped')); }
-      alarmOn = na;
+      if (!alarmHold) alarmOn = na;
       locked = desired; localStorage.setItem(LSL, locked ? '1' : '0');
       renderCurrent();
       renderNotifs();
@@ -266,6 +267,11 @@
           log('command: ' + c.type + ' (id ' + c.id + ')');
           if (c.type === 'LOCK') locked = true;
           if (c.type === 'UNLOCK') locked = false;
+          if (c.type === 'ALARM') {
+            alarmOn = true; renderNotifs();
+            if (alarmHold) clearTimeout(alarmHold);
+            alarmHold = setTimeout(function () { alarmHold = null; alarmOn = false; renderNotifs(); log('alarm stopped'); }, 10000);
+          }
           localStorage.setItem(LSL, locked ? '1' : '0');
           renderCurrent();
           return api('/api/device/commands/' + c.id + '/ack', { method: 'POST', body: JSON.stringify({ ok: true, detail: 'sim' }) });
@@ -302,7 +308,7 @@
   document.getElementById('pollnow').addEventListener('click', function () { log('manual poll'); poll(); });
   document.getElementById('reset').addEventListener('click', function () {
     localStorage.removeItem(LSK); localStorage.removeItem(LSS); localStorage.removeItem(LSL);
-    token = null; locked = false; contact = ''; blockedPkgs = []; cameraOff = false; alarmOn = false; shown = []; renderNotifs(); if (pollTimer) clearInterval(pollTimer);
+    token = null; locked = false; contact = ''; blockedPkgs = []; cameraOff = false; alarmOn = false; if (alarmHold) { clearTimeout(alarmHold); alarmHold = null; } shown = []; renderNotifs(); if (pollTimer) clearInterval(pollTimer);
     log('reset: unenrolled (device keeps its token server-side; use a fresh license key to re-enrol)');
     renderEnrol();
   });
