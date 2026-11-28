@@ -10,7 +10,7 @@ export function newDeviceToken() {
 }
 export const signAdmin = (payload) => jwt.sign(payload, secret(), { expiresIn: '12h' });
 export function verifyAdmin(token) {
-  try { return jwt.verify(token, secret()); } catch { return null; }
+  try { return jwt.verify(token, secret(), { algorithms: ['HS256'] }); } catch { return null; }
 }
 
 export function requireAdmin(req, res, next) {

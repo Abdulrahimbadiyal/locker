@@ -2,6 +2,11 @@ import { openDb } from './db.js';
 import { createApp } from './app.js';
 import { seedSuperAdmin } from './seed.js';
 
+const secret = process.env.JWT_SECRET;
+if (!secret || secret === 'change-me-in-production') {
+  throw new Error('JWT_SECRET must be set to a non-default value before starting the server');
+}
+
 const db = openDb();
 seedSuperAdmin(db);
 const port = Number(process.env.PORT || 4000);

@@ -5,7 +5,10 @@ import { buildSchedule, shouldAutoUnlock } from '../services/emi.js';
 import { logEvent, enqueue } from '../services/commands.js';
 
 const genKey = () => 'LK-' + crypto.randomBytes(5).toString('hex').toUpperCase();
-export const scopeRetailer = (req) => (req.admin.role === 'super' ? null : req.admin.retailerId);
+export const scopeRetailer = (req) => {
+  if (req.admin.role === 'super') return null;
+  return req.admin.retailerId == null ? -1 : req.admin.retailerId; // -1 matches no retailer
+};
 
 export function adminRouter(db) {
   const r = express.Router();
@@ -29,6 +32,8 @@ export function adminRouter(db) {
     if (req.admin.role !== 'super') return res.status(403).json({ error: 'super only' });
     const { retailerId, count = 1 } = req.body || {};
     if (!retailerId) return res.status(400).json({ error: 'retailerId required' });
+    if (!Number.isInteger(count) || count < 1 || count > 100) return res.status(400).json({ error: 'count must be 1..100' });
+    if (!db.prepare('SELECT id FROM retailers WHERE id=?').get(retailerId)) return res.status(404).json({ error: 'no retailer' });
     const ins = db.prepare('INSERT INTO license_keys(key,retailer_id,status,created_at) VALUES(?,?,?,?)');
     const out = [];
     for (let i = 0; i < count; i++) {
@@ -49,6 +54,7 @@ export function adminRouter(db) {
 
   r.post('/devices', (req, res) => {
     const { licenseKey, imei, model, phoneNumber, lockMessage, contactNumber } = req.body || {};
+    if (!licenseKey) return res.status(400).json({ error: 'licenseKey required' });
     const key = db.prepare("SELECT * FROM license_keys WHERE key=?").get(licenseKey);
     if (!key || key.status === 'activated') return res.status(400).json({ error: 'invalid or used key' });
     const scope = scopeRetailer(req);
@@ -72,7 +78,8 @@ export function adminRouter(db) {
       const balance = unpaid.reduce((s, i) => s + i.amount, 0);
       const nextDue = unpaid[0]?.due_date || null;
       const online = d.online_last_seen && (now - new Date(d.online_last_seen)) < 120000;
-      return { ...d, locked: d.status === 'locked', online: !!online, nextDue, balance };
+      const { device_token_hash, ...safe } = d;
+      return { ...safe, locked: d.status === 'locked', online: !!online, nextDue, balance };
     }));
   });
 
@@ -83,12 +90,23 @@ export function adminRouter(db) {
     const scope = scopeRetailer(req);
     if (scope && dev.retailer_id !== scope) return res.status(403).json({ error: 'not yours' });
     const { totalPrice, downPayment, instalmentAmount, months, startDate } = req.body || {};
-    const planInfo = db.prepare(`INSERT INTO emi_plans(device_id,total_price,down_payment,instalment_amount,months,start_date)
-      VALUES(?,?,?,?,?,?)`).run(id, totalPrice, downPayment, instalmentAmount, months, startDate);
-    const planId = planInfo.lastInsertRowid;
+    const nums = [totalPrice, downPayment, instalmentAmount, months];
+    if (!nums.every(Number.isInteger) || nums.some(n => n < 0) || months < 1 || downPayment > totalPrice
+        || !/^\d{4}-\d{2}-\d{2}$/.test(startDate || '')) {
+      return res.status(400).json({ error: 'invalid plan' });
+    }
+    if (db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(id)) {
+      return res.status(409).json({ error: 'device already has a plan' });
+    }
     const rows = buildSchedule({ totalPrice, downPayment, instalmentAmount, months, startDate });
-    const ins = db.prepare('INSERT INTO instalments(plan_id,seq,due_date,amount,status) VALUES(?,?,?,?,?)');
-    for (const row of rows) ins.run(planId, row.seq, row.dueDate, row.amount, 'due');
+    const planId = db.transaction(() => {
+      const planInfo = db.prepare(`INSERT INTO emi_plans(device_id,total_price,down_payment,instalment_amount,months,start_date)
+        VALUES(?,?,?,?,?,?)`).run(id, totalPrice, downPayment, instalmentAmount, months, startDate);
+      const pid = planInfo.lastInsertRowid;
+      const ins = db.prepare('INSERT INTO instalments(plan_id,seq,due_date,amount,status) VALUES(?,?,?,?,?)');
+      for (const row of rows) ins.run(pid, row.seq, row.dueDate, row.amount, 'due');
+      return pid;
+    })();
     logEvent(db, { deviceId: id, actor: `admin:${req.admin.id}`, kind: 'plan_created', detail: { planId } });
     res.status(201).json({ planId, instalments: rows });
   });
@@ -122,6 +140,7 @@ export function adminRouter(db) {
     if (!inst) return res.status(404).json({ error: 'no instalment' });
     const plan = db.prepare('SELECT * FROM emi_plans WHERE id=?').get(inst.plan_id);
     const dev = ownDeviceOr(req, res, plan.device_id); if (!dev) return;
+    if (inst.paid_at) return res.status(409).json({ error: 'already paid' });
     db.prepare("UPDATE instalments SET paid_at=?, status='paid' WHERE id=?").run(new Date().toISOString(), inst.id);
     logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'instalment_paid', detail: { instalmentId: inst.id } });
     const all = db.prepare('SELECT * FROM instalments WHERE plan_id=?').all(plan.id);

@@ -22,7 +22,8 @@ export function takePending(db, deviceId) {
   return out;
 }
 
-export function ack(db, commandId, { ok, detail }) {
-  db.prepare("UPDATE commands SET status='acked', acked_at=?, result_json=? WHERE id=?")
-    .run(new Date().toISOString(), JSON.stringify({ ok, detail }), commandId);
+export function ack(db, commandId, deviceId, { ok, detail }) {
+  const info = db.prepare("UPDATE commands SET status='acked', acked_at=?, result_json=? WHERE id=? AND device_id=?")
+    .run(new Date().toISOString(), JSON.stringify({ ok, detail }), commandId, deviceId);
+  return info.changes;
 }

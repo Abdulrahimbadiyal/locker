@@ -16,7 +16,7 @@ test('enqueue then take marks sent and is not returned twice', () => {
   assert.equal(first[0].type, 'LOCK');
   assert.deepEqual(first[0].payload, { reason: 'overdue' });
   assert.equal(takePending(db, 1).length, 0); // already sent
-  ack(db, id, { ok: true, detail: 'locked' });
+  ack(db, id, 1, { ok: true, detail: 'locked' });
   const row = db.prepare('SELECT status FROM commands WHERE id=?').get(id);
   assert.equal(row.status, 'acked');
 });
