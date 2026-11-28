@@ -17,3 +17,6 @@ Without Device Owner the lock still shows but is dismissible (fine for a demo).
 
 ## Compliance
 Activation records the customer's consent. Emergency calls are never blocked.
+
+## Cleartext HTTP
+The debug APK allows cleartext HTTP so the phone can reach an http dev server. Production builds must use https and drop `usesCleartextTraffic`.

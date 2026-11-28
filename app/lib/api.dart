@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'config.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -17,11 +18,21 @@ class DeviceApi {
   final String base; final http.Client _c;
   DeviceApi(this.base, {http.Client? client}) : _c = client ?? http.Client();
 
-  Future<Map<String, dynamic>> _json(http.Response r) async {
-    final data = r.body.isEmpty ? {} : jsonDecode(r.body);
-    if (r.statusCode < 200 || r.statusCode >= 300) {
-      throw ApiException(data is Map && data['error'] != null ? data['error'] : 'HTTP ${r.statusCode}');
+  bool _ok(http.Response r) => r.statusCode >= 200 && r.statusCode < 300;
+
+  ApiException _error(http.Response r) {
+    dynamic data;
+    try {
+      data = r.body.isEmpty ? null : jsonDecode(r.body);
+    } catch (_) {
+      data = null;
     }
+    return ApiException(data is Map && data['error'] != null ? data['error'].toString() : 'HTTP ${r.statusCode}');
+  }
+
+  Future<Map<String, dynamic>> _json(http.Response r) async {
+    if (!_ok(r)) throw _error(r);
+    final data = r.body.isEmpty ? {} : jsonDecode(r.body);
     return data is Map ? Map<String, dynamic>.from(data) : {'_': data};
   }
 
@@ -41,7 +52,7 @@ class DeviceApi {
 
   Future<List<Command>> fetchCommands(String token) async {
     final r = await _c.get(Uri.parse('$base/api/device/commands'), headers: _auth(token));
-    await _json(http.Response(r.statusCode >= 300 ? r.body : '{}', r.statusCode)); // throws on error
+    if (!_ok(r)) throw _error(r);
     final list = jsonDecode(r.body) as List;
     return list.map((e) => Command(e['id'], e['type'], Map<String, dynamic>.from(e['payload'] ?? {}))).toList();
   }
@@ -54,7 +65,7 @@ class DeviceApi {
 
   Future<void> reportStatus(String token, {required bool locked, required bool deviceOwner}) async {
     final r = await _c.post(Uri.parse('$base/api/device/status'),
-        headers: _auth(token), body: jsonEncode({'locked': locked, 'deviceOwner': deviceOwner, 'appVersion': '0.1.0'}));
+        headers: _auth(token), body: jsonEncode({'locked': locked, 'deviceOwner': deviceOwner, 'appVersion': appVersion}));
     await _json(r);
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'config.dart';
@@ -19,12 +20,26 @@ class _AppRootState extends State<AppRoot> {
   final api = DeviceApi(apiBase);
   final bridge = LockBridge();
   Timer? _timer;
+  bool _restoring = true;
 
   @override
   void initState() {
     super.initState();
     state.addListener(() => setState(() {}));
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _poll());
+    _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    try {
+      final t = await const FlutterSecureStorage().read(key: 'device_token');
+      if (t != null && t.isNotEmpty) {
+        state.setSession(t);
+      }
+    } catch (_) {/* storage unavailable: fall through to enrol */}
+    if (!mounted) return;
+    setState(() => _restoring = false);
+    if (state.token != null) _poll();
   }
 
   Future<void> _poll() async {
@@ -47,6 +62,7 @@ class _AppRootState extends State<AppRoot> {
 
   @override
   Widget build(BuildContext context) {
+    if (_restoring) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     if (state.token == null) return EnrolScreen(api: api, onEnrolled: (t, msg, contact) { state.setSession(t, message: msg, contactNumber: contact); _poll(); });
     if (state.locked) return LockScreen(message: state.lockMessage, contact: state.contact);
     return StatusScreen(contact: state.contact);

@@ -23,7 +23,7 @@ class LockController(private val context: Context) {
 
   fun stopLock(activity: Activity) {
     if (isDeviceOwner()) {
-      try { activity.stopLockTask() } catch (_: Exception) {}
+      try { activity.stopLockTask() } catch (e: Exception) {}
     }
   }
 
