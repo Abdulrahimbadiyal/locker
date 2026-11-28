@@ -18,8 +18,6 @@ class LockController(private val context: Context) {
       "com.android.launcher", "com.android.launcher3", "com.google.android.apps.nexuslauncher",
       "com.locker.locker_app"
     )
-    // Packages we currently have suspended. In the companion so it survives new controller instances.
-    @Volatile private var suspended: Set<String> = emptySet()
   }
 
   private val dpm get() = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
@@ -68,14 +66,19 @@ class LockController(private val context: Context) {
 
   @Synchronized
   fun applyAppPolicy(blocked: List<String>, cameraDisabled: Boolean) {
+    // The OS is the source of truth: recompute and converge on every call, so the
+    // result does not depend on any in-memory state surviving process death or reboot.
     val desired = blocked.filter { it !in DENYLIST }.toSet()
+    val installed = try {
+      context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
+    } catch (e: Exception) { emptySet<String>() }
+    val nonDesired = installed - desired - DENYLIST
     try {
-      val toUnsuspend = (suspended - desired).toTypedArray()
-      val toSuspend = (desired - suspended).toTypedArray()
-      if (toUnsuspend.isNotEmpty()) dpm.setPackagesSuspended(admin, toUnsuspend, false)
-      if (toSuspend.isNotEmpty()) dpm.setPackagesSuspended(admin, toSuspend, true)
-      suspended = desired
-    } catch (e: Exception) { /* not device owner: leave suspended set unchanged */ }
+      if (nonDesired.isNotEmpty()) dpm.setPackagesSuspended(admin, nonDesired.toTypedArray(), false)
+    } catch (e: Exception) { /* not device owner: best effort */ }
+    try {
+      if (desired.isNotEmpty()) dpm.setPackagesSuspended(admin, desired.toTypedArray(), true)
+    } catch (e: Exception) { /* not device owner: best effort */ }
     try { dpm.setCameraDisabled(admin, cameraDisabled) } catch (e: Exception) { /* best effort */ }
   }
 }
