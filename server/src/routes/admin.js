@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { requireAdmin } from '../auth.js';
 import { buildSchedule, shouldAutoUnlock } from '../services/emi.js';
 import { logEvent, enqueue } from '../services/commands.js';
+import { getPickerList, getPolicy, setPolicy, isBlockable } from '../services/apppolicy.js';
 
 const genKey = () => 'LK-' + crypto.randomBytes(5).toString('hex').toUpperCase();
 export const scopeRetailer = (req) => {
@@ -127,6 +128,31 @@ export function adminRouter(db) {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
     const plan = db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(dev.id);
     res.json(plan ? db.prepare('SELECT * FROM instalments WHERE plan_id=? ORDER BY seq').all(plan.id) : []);
+  });
+
+  r.get('/devices/:id/apps', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    res.json(getPickerList(db, dev.id));
+  });
+
+  r.get('/devices/:id/app-policy', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    res.json(getPolicy(db, dev.id));
+  });
+
+  r.post('/devices/:id/app-policy', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const { blockedPackages, cameraDisabled } = req.body || {};
+    if (!Array.isArray(blockedPackages)) return res.status(400).json({ error: 'blockedPackages must be an array' });
+    const reported = new Set(db.prepare('SELECT package FROM device_apps WHERE device_id=?').all(dev.id).map(x => x.package));
+    for (const p of blockedPackages) {
+      if (typeof p !== 'string' || !reported.has(p) || !isBlockable(p)) {
+        return res.status(400).json({ error: 'invalid package' });
+      }
+    }
+    setPolicy(db, dev.id, blockedPackages, !!cameraDisabled);
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'app_policy_set', detail: { blocked: blockedPackages.length, cameraDisabled: !!cameraDisabled } });
+    res.json({ ok: true, blockedPackages, cameraDisabled: !!cameraDisabled });
   });
 
   r.post('/devices/:id/lock', (req, res) => {
