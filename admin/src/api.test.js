@@ -38,3 +38,43 @@ describe('app policy api', () => {
     expect(global.fetch.mock.calls[1][1].method).toBe('GET');
   });
 });
+
+describe('phase 3 api', () => {
+  const ok = () => { global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }); };
+  const last = () => global.fetch.mock.calls[0];
+  it('automationSettings GET and setAutomationSettings PUT', async () => {
+    ok(); await api.automationSettings();
+    expect(last()[0]).toBe('/api/admin/automation-settings');
+    expect(last()[1].method).toBe('GET');
+    ok(); await api.setAutomationSettings({ autoLockEnabled: true, graceDays: 5 });
+    expect(last()[1].method).toBe('PUT');
+    expect(JSON.parse(last()[1].body)).toEqual({ autoLockEnabled: true, graceDays: 5 });
+  });
+  it('runAutomation POSTs', async () => {
+    ok(); await api.runAutomation();
+    expect(last()[0]).toBe('/api/admin/run-automation');
+    expect(last()[1].method).toBe('POST');
+  });
+  it('remind and alarm POST to device urls', async () => {
+    ok(); await api.remind(4);
+    expect(last()[0]).toBe('/api/admin/devices/4/remind');
+    expect(last()[1].method).toBe('POST');
+    ok(); await api.alarm(4);
+    expect(last()[0]).toBe('/api/admin/devices/4/alarm');
+    expect(last()[1].method).toBe('POST');
+  });
+  it('setMessage posts lockMessage and contactNumber', async () => {
+    ok(); await api.setMessage(4, 'Pay now', '9999');
+    expect(last()[0]).toBe('/api/admin/devices/4/message');
+    expect(last()[1].method).toBe('POST');
+    expect(JSON.parse(last()[1].body)).toEqual({ lockMessage: 'Pay now', contactNumber: '9999' });
+  });
+  it('paymentLink POSTs and deviceNotifications GETs', async () => {
+    ok(); await api.paymentLink(9);
+    expect(last()[0]).toBe('/api/admin/instalments/9/payment-link');
+    expect(last()[1].method).toBe('POST');
+    ok(); await api.deviceNotifications(4);
+    expect(last()[0]).toBe('/api/admin/devices/4/notifications');
+    expect(last()[1].method).toBe('GET');
+  });
+});

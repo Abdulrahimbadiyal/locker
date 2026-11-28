@@ -3,14 +3,17 @@ import { api, paiseToRupees } from '../api.js';
 import Retailers from './Retailers.jsx';
 import EnrolDevice from './EnrolDevice.jsx';
 import AppPolicy from './AppPolicy.jsx';
+import Automation from './Automation.jsx';
 
 const ErrLine = ({ err }) => (err ? <div style={{ color: '#b00020', fontSize: 13, margin: '6px 0' }}>{err}</div> : null);
 
 function Instalments({ deviceId, onPaid }) {
   const [rows, setRows] = useState([]);
   const [err, setErr] = useState('');
+  const [links, setLinks] = useState({});
   const load = async () => { try { setRows(await api.getInstalments(deviceId)); setErr(''); } catch (e) { setErr(e.message); } };
   const pay = async (id) => { try { await api.pay(id); await load(); onPaid(); } catch (e) { setErr(e.message); } };
+  const link = async (id) => { try { const r = await api.paymentLink(id); setLinks(p => ({ ...p, [id]: r.url })); setErr(''); } catch (e) { setErr(e.message); } };
   useEffect(() => { load(); }, [deviceId]);
   if (!rows.length) return <><ErrLine err={err} /><em>No instalments</em></>;
   return (
@@ -20,11 +23,29 @@ function Instalments({ deviceId, onPaid }) {
       {rows.map(i => (
         <li key={i.id}>
           #{i.seq} due {i.due_date}: {paiseToRupees(i.amount)} ({i.paid_at ? 'paid' : 'unpaid'}){' '}
-          {!i.paid_at && <button onClick={() => pay(i.id)}>Mark paid</button>}
+          {!i.paid_at && <button onClick={() => pay(i.id)}>Mark paid</button>}{' '}
+          {!i.paid_at && <button onClick={() => link(i.id)}>Payment link</button>}
+          {links[i.id] && <> <code>{links[i.id]}</code></>}
         </li>
       ))}
     </ul>
     </>
+  );
+}
+
+function Notifications({ deviceId }) {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => { api.deviceNotifications(deviceId).then(setRows).catch(e => setErr(e.message)); }, [deviceId]);
+  if (err) return <ErrLine err={err} />;
+  if (rows === null) return <em>Loading notifications...</em>;
+  if (!rows.length) return <em>No notifications</em>;
+  return (
+    <ul style={{ margin: 0, paddingLeft: 18 }}>
+      {rows.map(n => (
+        <li key={n.id}>{n.created_at} {n.channel}/{n.stage || '-'} {n.template} ({n.status}{n.sent_at ? ', sent ' + n.sent_at : ''})</li>
+      ))}
+    </ul>
   );
 }
 
@@ -33,6 +54,10 @@ export default function Dashboard({ admin, onLogout }) {
   const [devices, setDevices] = useState([]);
   const [open, setOpen] = useState(null);
   const [appsFor, setAppsFor] = useState(null);
+  const [notesFor, setNotesFor] = useState(null);
+  const [msgFor, setMsgFor] = useState(null);
+  const [msgForm, setMsgForm] = useState({ lockMessage: '', contactNumber: '' });
+  const [info, setInfo] = useState('');
   const [err, setErr] = useState('');
   const reload = async () => {
     try { setDevices(await api.listDevices()); setErr(''); }
@@ -41,6 +66,14 @@ export default function Dashboard({ admin, onLogout }) {
   const act = (fn, id) => async () => {
     try { await fn(id); setErr(''); } catch (e) { setErr(e.message); }
     reload();
+  };
+  const cmd = (fn, id, label) => async () => {
+    try { await fn(id); setErr(''); setInfo(label + ' sent to device ' + id); } catch (e) { setErr(e.message); setInfo(''); }
+  };
+  const openMsg = (d) => { setMsgFor(msgFor === d.id ? null : d.id); setMsgForm({ lockMessage: d.lock_message || '', contactNumber: d.contact_number || '' }); };
+  const sendMsg = async (id) => {
+    try { await api.setMessage(id, msgForm.lockMessage, msgForm.contactNumber); setErr(''); setInfo('Message updated for device ' + id); setMsgFor(null); }
+    catch (e) { setErr(e.message); setInfo(''); }
   };
   useEffect(() => { reload(); const t = setInterval(reload, 10000); return () => clearInterval(t); }, []);
   return (
@@ -51,11 +84,14 @@ export default function Dashboard({ admin, onLogout }) {
           <button onClick={() => setTab('devices')}>Devices</button>
           {admin.role === 'super' && <button onClick={() => setTab('retailers')}>Retailers</button>}
           <button onClick={() => setTab('enrol')}>Enrol</button>
+          <button onClick={() => setTab('automation')}>Automation</button>
           <button onClick={onLogout}>Logout</button>
         </nav>
       </header>
       <ErrLine err={err} />
+      {info && <div style={{ fontSize: 13, margin: '6px 0' }}>{info}</div>}
       {tab === 'retailers' && <Retailers />}
+      {tab === 'automation' && <Automation onLogout={onLogout} />}
       {tab === 'enrol' && <EnrolDevice onDone={() => { setTab('devices'); reload(); }} />}
       {tab === 'devices' && appsFor !== null && (
         <AppPolicy deviceId={appsFor} onBack={() => { setAppsFor(null); reload(); }} onLogout={onLogout} />
@@ -84,8 +120,22 @@ export default function Dashboard({ admin, onLogout }) {
                     <button onClick={act(api.unlock, d.id)}>Unlock</button>
                     <button onClick={() => setOpen(open === d.id ? null : d.id)}>Instalments</button>
                     <button onClick={() => setAppsFor(d.id)}>Apps</button>
+                    <button onClick={cmd(api.remind, d.id, 'Reminder')}>Remind</button>
+                    <button onClick={cmd(api.alarm, d.id, 'Alarm')}>Alarm</button>
+                    <button onClick={() => openMsg(d)}>Message</button>
+                    <button onClick={() => setNotesFor(notesFor === d.id ? null : d.id)}>Notifications</button>
                   </td>
                 </tr>
+                {msgFor === d.id && (
+                  <tr><td colSpan="8">
+                    <input placeholder="Lock message" value={msgForm.lockMessage} onChange={e => setMsgForm({ ...msgForm, lockMessage: e.target.value })} />{' '}
+                    <input placeholder="Contact number" value={msgForm.contactNumber} onChange={e => setMsgForm({ ...msgForm, contactNumber: e.target.value })} />{' '}
+                    <button onClick={() => sendMsg(d.id)}>Save message</button>
+                  </td></tr>
+                )}
+                {notesFor === d.id && (
+                  <tr><td colSpan="8"><Notifications deviceId={d.id} /></td></tr>
+                )}
                 {open === d.id && (
                   <tr><td colSpan="8"><Instalments deviceId={d.id} onPaid={reload} /></td></tr>
                 )}

@@ -35,5 +35,14 @@ export const api = {
   getAppPolicy: (id) => req('GET', `/api/admin/devices/${id}/app-policy`),
   setAppPolicy: (id, blockedPackages, cameraDisabled) =>
     req('POST', `/api/admin/devices/${id}/app-policy`, { blockedPackages, cameraDisabled }),
-  pay: (instalmentId) => req('POST', `/api/admin/instalments/${instalmentId}/pay`)
+  pay: (instalmentId) => req('POST', `/api/admin/instalments/${instalmentId}/pay`),
+  automationSettings: () => req('GET', '/api/admin/automation-settings'),
+  setAutomationSettings: (body) => req('PUT', '/api/admin/automation-settings', body),
+  runAutomation: () => req('POST', '/api/admin/run-automation'),
+  remind: (id) => req('POST', `/api/admin/devices/${id}/remind`),
+  alarm: (id) => req('POST', `/api/admin/devices/${id}/alarm`),
+  setMessage: (id, lockMessage, contactNumber) =>
+    req('POST', `/api/admin/devices/${id}/message`, { lockMessage, contactNumber }),
+  paymentLink: (instalmentId) => req('POST', `/api/admin/instalments/${instalmentId}/payment-link`),
+  deviceNotifications: (id) => req('GET', `/api/admin/devices/${id}/notifications`)
 };
