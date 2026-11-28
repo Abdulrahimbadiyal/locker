@@ -116,6 +116,10 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
   if (!devCols.includes('manual_unlock_at')) {
     db.exec('ALTER TABLE devices ADD COLUMN manual_unlock_at TEXT');
   }
+  // Phase 4: restrictions policy and SIM-change tracking
+  if (!devCols.includes('restrictions_json')) db.exec("ALTER TABLE devices ADD COLUMN restrictions_json TEXT NOT NULL DEFAULT '{}'");
+  if (!devCols.includes('last_sim')) db.exec('ALTER TABLE devices ADD COLUMN last_sim TEXT');
+  if (!devCols.includes('sim_changed_at')) db.exec('ALTER TABLE devices ADD COLUMN sim_changed_at TEXT');
   // Phase 3: per-retailer automation overrides (NULL = inherit the global settings rows)
   const retCols = db.prepare('PRAGMA table_info(retailers)').all().map(c => c.name);
   if (!retCols.includes('auto_lock_enabled')) db.exec('ALTER TABLE retailers ADD COLUMN auto_lock_enabled INTEGER');
