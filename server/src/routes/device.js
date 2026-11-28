@@ -2,6 +2,7 @@ import express from 'express';
 import { requireDevice, newDeviceToken } from '../auth.js';
 import { takePending, ack, logEvent } from '../services/commands.js';
 import { reportApps, getPolicy } from '../services/apppolicy.js';
+import { getRestrictions } from '../services/restrictions.js';
 import { evaluateDevice } from '../services/automation.js';
 import { render } from '../services/notifications.js';
 
@@ -74,7 +75,8 @@ export function deviceRouter(db) {
     // alarm: true while an ALARM command is unacked and under 10 minutes old
     const alarm = !!db.prepare("SELECT 1 FROM commands WHERE device_id=? AND type='ALARM' AND status IN ('pending','sent') AND created_at > ?").get(d.id, new Date(Date.now() - 600000).toISOString());
     res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number,
-      blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled, pendingNotifications, alarm });
+      blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled, pendingNotifications, alarm,
+      restrictions: getRestrictions(db, d.id) });
   });
 
   r.post('/apps', (req, res) => {
@@ -85,8 +87,16 @@ export function deviceRouter(db) {
   });
 
   r.post('/status', (req, res) => {
-    const { locked, deviceOwner, appVersion } = req.body || {};
+    const { locked, deviceOwner, appVersion, sim } = req.body || {};
     const now = new Date().toISOString();
+    if (typeof sim === 'string' && sim !== '') {
+      const prev = db.prepare('SELECT last_sim FROM devices WHERE id=?').get(req.device.id).last_sim;
+      if (prev != null && prev !== sim) {
+        db.prepare('UPDATE devices SET sim_changed_at=? WHERE id=?').run(now, req.device.id);
+        logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'sim_changed', detail: { from: prev, to: sim } });
+      }
+      db.prepare('UPDATE devices SET last_sim=? WHERE id=?').run(sim, req.device.id);
+    }
     db.prepare('UPDATE devices SET reported_locked=?, reported_at=?, online_last_seen=? WHERE id=?')
       .run(locked ? 1 : 0, now, now, req.device.id);
     logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'status', detail: { deviceOwner, appVersion } });

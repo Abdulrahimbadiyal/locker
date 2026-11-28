@@ -6,6 +6,7 @@ import { logEvent, enqueue } from '../services/commands.js';
 import { settleInstalment, createPaymentLink } from '../services/payments.js';
 import { runAll, getSettings } from '../services/automation.js';
 import { notify } from '../services/notifications.js';
+import { getRestrictions, setRestrictions } from '../services/restrictions.js';
 import { getPickerList, getPolicy, setPolicy, isBlockable } from '../services/apppolicy.js';
 
 const genKey = () => 'LK-' + crypto.randomBytes(5).toString('hex').toUpperCase();
@@ -86,7 +87,8 @@ export function adminRouter(db) {
       const blockedCount = db.prepare('SELECT COUNT(*) n FROM blocked_apps WHERE device_id=?').get(d.id).n;
       const { device_token_hash, ...safe } = d;
       return { ...safe, locked: d.status === 'locked', online: !!online, nextDue, balance,
-        blockedCount, cameraDisabled: !!d.camera_disabled };
+        blockedCount, cameraDisabled: !!d.camera_disabled,
+        restrictionCount: Object.values(getRestrictions(db, d.id)).filter(Boolean).length, simChanged: d.sim_changed_at != null };
     }));
   });
 
@@ -160,6 +162,26 @@ export function adminRouter(db) {
     const stored = setPolicy(db, dev.id, blockedPackages, cam);
     logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'app_policy_set', detail: { blocked: stored.length, cameraDisabled: cam } });
     res.json({ ok: true, blockedPackages: stored, cameraDisabled: cam });
+  });
+
+  r.get('/devices/:id/restrictions', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    res.json(getRestrictions(db, dev.id));
+  });
+
+  r.post('/devices/:id/restrictions', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    let stored;
+    try { stored = setRestrictions(db, dev.id, req.body); } catch (e) { return res.status(400).json({ error: e.message }); }
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'restrictions_set', detail: { active: Object.keys(stored).filter(k => stored[k]) } });
+    res.json(stored);
+  });
+
+  r.post('/devices/:id/sim-ack', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    db.prepare('UPDATE devices SET sim_changed_at=NULL WHERE id=?').run(dev.id);
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'sim_ack' });
+    res.json({ ok: true });
   });
 
   r.post('/devices/:id/lock', (req, res) => {
