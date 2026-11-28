@@ -53,6 +53,7 @@ export function deviceRouter(db) {
   });
 
   r.post('/apps', (req, res) => {
+    if (!Array.isArray(req.body?.apps)) return res.status(400).json({ error: 'apps must be an array' });
     const count = reportApps(db, req.device.id, req.body?.apps);
     logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'apps_reported', detail: { count } });
     res.json({ ok: true, count });

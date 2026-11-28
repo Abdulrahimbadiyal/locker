@@ -38,58 +38,78 @@ async function setup() {
 }
 
 test('admin sets and reads app policy; rejects invalid and denylisted packages', async () => {
-  const { srv, base, H, a } = await setup();
-  const url = `${base}/api/admin/devices/${a.deviceId}`;
-  const list = await (await fetch(url + '/apps', { headers: H })).json();
-  assert.equal(list.find(x => x.package === 'com.instagram.android').blockable, true);
-  assert.equal(list.find(x => x.package === 'com.android.dialer').blockable, false);
+  let srv;
+  try {
+    const { srv: s_, base, H, a } = await setup();
+    srv = s_;
+    const url = `${base}/api/admin/devices/${a.deviceId}`;
+    const list = await (await fetch(url + '/apps', { headers: H })).json();
+    assert.equal(list.find(x => x.package === 'com.instagram.android').blockable, true);
+    assert.equal(list.find(x => x.package === 'com.android.dialer').blockable, false);
 
-  const ok = await fetch(url + '/app-policy', { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: ['com.instagram.android'], cameraDisabled: true }) });
-  assert.equal(ok.status, 200);
-  const okBody = await ok.json();
-  assert.equal(okBody.ok, true);
-  const pol = await (await fetch(url + '/app-policy', { headers: H })).json();
-  assert.deepEqual(pol.blockedPackages, ['com.instagram.android']);
-  assert.equal(pol.cameraDisabled, true);
+    const ok = await fetch(url + '/app-policy', { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: ['com.instagram.android'], cameraDisabled: true }) });
+    assert.equal(ok.status, 200);
+    const okBody = await ok.json();
+    assert.equal(okBody.ok, true);
+    const pol = await (await fetch(url + '/app-policy', { headers: H })).json();
+    assert.deepEqual(pol.blockedPackages, ['com.instagram.android']);
+    assert.equal(pol.cameraDisabled, true);
 
-  const unknown = await fetch(url + '/app-policy', { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: ['not.reported'], cameraDisabled: false }) });
-  assert.equal(unknown.status, 400);
-  const denied = await fetch(url + '/app-policy', { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: ['com.android.dialer'], cameraDisabled: false }) });
-  assert.equal(denied.status, 400);
-  const notArray = await fetch(url + '/app-policy', { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: 'x' }) });
-  assert.equal(notArray.status, 400);
-  // failed posts did not change stored policy
-  const after = await (await fetch(url + '/app-policy', { headers: H })).json();
-  assert.deepEqual(after.blockedPackages, ['com.instagram.android']);
-  srv.close();
+    const unknown = await fetch(url + '/app-policy', { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: ['not.reported'], cameraDisabled: false }) });
+    assert.equal(unknown.status, 400);
+    const denied = await fetch(url + '/app-policy', { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: ['com.android.dialer'], cameraDisabled: false }) });
+    assert.equal(denied.status, 400);
+    const notArray = await fetch(url + '/app-policy', { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: 'x' }) });
+    assert.equal(notArray.status, 400);
+    // failed posts did not change stored policy
+    const after = await (await fetch(url + '/app-policy', { headers: H })).json();
+    assert.deepEqual(after.blockedPackages, ['com.instagram.android']);
+  } finally { srv?.close(); }
 });
 
 test('retailer isolation on app policy', async () => {
-  const { db, srv, base, a, b } = await setup();
-  db.prepare('INSERT INTO admins(retailer_id,email,password_hash,role,created_at) VALUES(?,?,?,?,?)')
-    .run(a.retailerId, 'ra@b.c', bcrypt.hashSync('pw123456', 10), 'retailer', new Date().toISOString());
-  const RA = await loginAs(base, 'ra@b.c', 'pw123456');
-  const own = `${base}/api/admin/devices/${a.deviceId}`;
-  const other = `${base}/api/admin/devices/${b.deviceId}`;
-  assert.equal((await fetch(own + '/app-policy', { headers: RA })).status, 200);
-  assert.equal((await fetch(own + '/apps', { headers: RA })).status, 200);
-  assert.equal((await fetch(other + '/apps', { headers: RA })).status, 403);
-  assert.equal((await fetch(other + '/app-policy', { headers: RA })).status, 403);
-  const post = await fetch(other + '/app-policy', { method: 'POST', headers: RA, body: JSON.stringify({ blockedPackages: ['com.instagram.android'], cameraDisabled: true }) });
-  assert.equal(post.status, 403);
-  assert.deepEqual(db.prepare('SELECT * FROM blocked_apps WHERE device_id=?').all(b.deviceId), []);
-  srv.close();
+  let srv;
+  try {
+    const { db, srv: s_, base, a, b } = await setup();
+    srv = s_;
+    db.prepare('INSERT INTO admins(retailer_id,email,password_hash,role,created_at) VALUES(?,?,?,?,?)')
+      .run(a.retailerId, 'ra@b.c', bcrypt.hashSync('pw123456', 10), 'retailer', new Date().toISOString());
+    const RA = await loginAs(base, 'ra@b.c', 'pw123456');
+    const own = `${base}/api/admin/devices/${a.deviceId}`;
+    const other = `${base}/api/admin/devices/${b.deviceId}`;
+    assert.equal((await fetch(own + '/app-policy', { headers: RA })).status, 200);
+    assert.equal((await fetch(own + '/apps', { headers: RA })).status, 200);
+    const mine = await fetch(own + '/app-policy', { method: 'POST', headers: RA, body: JSON.stringify({ blockedPackages: ['com.instagram.android', 'com.instagram.android'], cameraDisabled: true }) });
+    assert.equal(mine.status, 200);
+    assert.deepEqual((await mine.json()).blockedPackages, ['com.instagram.android']);
+    assert.equal((await fetch(other + '/apps', { headers: RA })).status, 403);
+    assert.equal((await fetch(other + '/app-policy', { headers: RA })).status, 403);
+    const post = await fetch(other + '/app-policy', { method: 'POST', headers: RA, body: JSON.stringify({ blockedPackages: ['com.instagram.android'], cameraDisabled: true }) });
+    assert.equal(post.status, 403);
+    assert.deepEqual(db.prepare('SELECT * FROM blocked_apps WHERE device_id=?').all(b.deviceId), []);
+  } finally { srv?.close(); }
 });
 
 test('devices list includes blockedCount and cameraDisabled', async () => {
-  const { srv, base, H, a, b } = await setup();
-  await fetch(`${base}/api/admin/devices/${a.deviceId}/app-policy`, { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: ['com.instagram.android'], cameraDisabled: true }) });
-  const list = await (await fetch(base + '/api/admin/devices', { headers: H })).json();
-  const da = list.find(d => d.id === a.deviceId);
-  const dbb = list.find(d => d.id === b.deviceId);
-  assert.equal(da.blockedCount, 1);
-  assert.equal(da.cameraDisabled, true);
-  assert.equal(dbb.blockedCount, 0);
-  assert.equal(dbb.cameraDisabled, false);
-  srv.close();
+  let srv;
+  try {
+    const { srv: s_, base, H, a, b } = await setup();
+    srv = s_;
+    await fetch(`${base}/api/admin/devices/${a.deviceId}/app-policy`, { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: ['com.instagram.android'], cameraDisabled: true }) });
+    const list = await (await fetch(base + '/api/admin/devices', { headers: H })).json();
+    const da = list.find(d => d.id === a.deviceId);
+    const dbb = list.find(d => d.id === b.deviceId);
+    assert.equal(da.blockedCount, 1);
+    assert.equal(da.cameraDisabled, true);
+    assert.equal(dbb.blockedCount, 0);
+    assert.equal(dbb.cameraDisabled, false);
+  } finally { srv?.close(); }
+});
+
+test('unknown device id on apps list is 404', async () => {
+  let srv;
+  try {
+    const s = await setup(); srv = s.srv;
+    assert.equal((await fetch(s.base + '/api/admin/devices/9999/apps', { headers: s.H })).status, 404);
+  } finally { srv?.close(); }
 });

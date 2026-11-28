@@ -24,30 +24,64 @@ async function enrolled() {
 }
 
 test('device can report apps and read policy from /state', async () => {
-  const { db, srv, base, deviceId, DH } = await enrolled();
-  const rep = await fetch(base + '/api/device/apps', { method: 'POST', headers: DH, body: JSON.stringify({ apps: [
-    { package: 'com.instagram.android', label: 'IG', system: false },
-    { package: 'com.android.dialer', label: 'Phone', system: true },
-  ] }) });
-  assert.equal(rep.status, 200);
-  const body = await rep.json();
-  assert.equal(body.ok, true);
-  assert.equal(body.count, 2);
-  let st = await (await fetch(base + '/api/device/state', { headers: DH })).json();
-  assert.deepEqual(st.blockedPackages, []);
-  assert.equal(st.cameraDisabled, false);
-  assert.equal(st.locked, false);
-  setPolicy(db, deviceId, ['com.instagram.android'], true);
-  st = await (await fetch(base + '/api/device/state', { headers: DH })).json();
-  assert.deepEqual(st.blockedPackages, ['com.instagram.android']);
-  assert.equal(st.cameraDisabled, true);
-  assert.ok('lockMessage' in st && 'contact' in st);
-  srv.close();
+  let srv;
+  try {
+    const { db, srv: s_, base, deviceId, DH } = await enrolled();
+    srv = s_;
+    const rep = await fetch(base + '/api/device/apps', { method: 'POST', headers: DH, body: JSON.stringify({ apps: [
+      { package: 'com.instagram.android', label: 'IG', system: false },
+      { package: 'com.android.dialer', label: 'Phone', system: true },
+    ] }) });
+    assert.equal(rep.status, 200);
+    const body = await rep.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.count, 2);
+    let st = await (await fetch(base + '/api/device/state', { headers: DH })).json();
+    assert.deepEqual(st.blockedPackages, []);
+    assert.equal(st.cameraDisabled, false);
+    assert.equal(st.locked, false);
+    setPolicy(db, deviceId, ['com.instagram.android'], true);
+    st = await (await fetch(base + '/api/device/state', { headers: DH })).json();
+    assert.deepEqual(st.blockedPackages, ['com.instagram.android']);
+    assert.equal(st.cameraDisabled, true);
+    assert.equal(typeof st.locked, 'boolean');
+    assert.equal(st.locked, false);
+    assert.ok('lockMessage' in st);
+    assert.equal(st.contact, null);
+  } finally { srv?.close(); }
 });
 
 test('reporting apps requires a device token', async () => {
-  const { srv, base } = await enrolled();
-  const res = await fetch(base + '/api/device/apps', { method: 'POST', headers: J, body: JSON.stringify({ apps: [] }) });
-  assert.equal(res.status, 401);
-  srv.close();
+  let srv;
+  try {
+    const { srv: s_, base } = await enrolled();
+    srv = s_;
+    const res = await fetch(base + '/api/device/apps', { method: 'POST', headers: J, body: JSON.stringify({ apps: [] }) });
+    assert.equal(res.status, 401);
+  } finally { srv?.close(); }
+});
+
+test('non-array apps is rejected with 400 and bad entries never 500', async () => {
+  let srv;
+  try {
+    const e = await enrolled(); srv = e.srv;
+    const bad = await fetch(e.base + '/api/device/apps', { method: 'POST', headers: e.DH, body: JSON.stringify({ apps: 'nope' }) });
+    assert.equal(bad.status, 400);
+    const mixed = await fetch(e.base + '/api/device/apps', { method: 'POST', headers: e.DH, body: JSON.stringify({ apps: [null, 5, { package: 7 }, { package: 'a.b', label: { x: 1 } }] }) });
+    assert.equal(mixed.status, 200);
+    assert.equal((await mixed.json()).count, 1);
+  } finally { srv?.close(); }
+});
+
+test('duplicate packages store one row; empty report does not wipe the list', async () => {
+  let srv;
+  try {
+    const e = await enrolled(); srv = e.srv;
+    const post = (apps) => fetch(e.base + '/api/device/apps', { method: 'POST', headers: e.DH, body: JSON.stringify({ apps }) });
+    await post([{ package: 'a.b', label: 'A' }, { package: 'a.b', label: 'A2' }]);
+    assert.equal(e.db.prepare('SELECT COUNT(*) n FROM device_apps WHERE device_id=?').get(e.deviceId).n, 1);
+    const r = await (await post([])).json();
+    assert.equal(r.count, 0);
+    assert.equal(e.db.prepare('SELECT COUNT(*) n FROM device_apps WHERE device_id=?').get(e.deviceId).n, 1);
+  } finally { srv?.close(); }
 });

@@ -152,9 +152,10 @@ export function adminRouter(db) {
         return res.status(400).json({ error: 'invalid package' });
       }
     }
-    setPolicy(db, dev.id, blockedPackages, !!cameraDisabled);
-    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'app_policy_set', detail: { blocked: blockedPackages.length, cameraDisabled: !!cameraDisabled } });
-    res.json({ ok: true, blockedPackages, cameraDisabled: !!cameraDisabled });
+    const cam = cameraDisabled === true;
+    const stored = setPolicy(db, dev.id, blockedPackages, cam);
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'app_policy_set', detail: { blocked: stored.length, cameraDisabled: cam } });
+    res.json({ ok: true, blockedPackages: stored, cameraDisabled: cam });
   });
 
   r.post('/devices/:id/lock', (req, res) => {
