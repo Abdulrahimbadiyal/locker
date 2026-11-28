@@ -19,6 +19,13 @@ class MainActivity : FlutterActivity() {
         "lock" -> { locked = true; controller.applyLockPolicies(this); result.success(null) }
         "unlock" -> { locked = false; controller.stopLock(this); result.success(null) }
         "dial" -> { controller.dial(call.argument<String>("number") ?: "112"); result.success(null) }
+        "listInstalledApps" -> result.success(controller.listInstalledApps())
+        "applyAppPolicy" -> {
+          val blocked = call.argument<List<String>>("blocked") ?: emptyList()
+          val cam = call.argument<Boolean>("cameraDisabled") ?: false
+          controller.applyAppPolicy(blocked, cam)
+          result.success(true)
+        }
         else -> result.notImplemented()
       }
     }
