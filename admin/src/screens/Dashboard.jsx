@@ -1,0 +1,70 @@
+import React, { useEffect, useState } from 'react';
+import { api, paiseToRupees } from '../api.js';
+import Retailers from './Retailers.jsx';
+import EnrolDevice from './EnrolDevice.jsx';
+
+function Instalments({ deviceId, onPaid }) {
+  const [rows, setRows] = useState([]);
+  const load = async () => { try { setRows(await api.getInstalments(deviceId)); } catch {} };
+  useEffect(() => { load(); }, [deviceId]);
+  if (!rows.length) return <em>No instalments</em>;
+  return (
+    <ul style={{ margin: 0, paddingLeft: 18 }}>
+      {rows.map(i => (
+        <li key={i.id}>
+          #{i.seq} due {i.due_date}: {paiseToRupees(i.amount)} ({i.paid_at ? 'paid' : 'unpaid'}){' '}
+          {!i.paid_at && <button onClick={async () => { await api.pay(i.id); await load(); onPaid(); }}>Mark paid</button>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default function Dashboard({ admin, onLogout }) {
+  const [tab, setTab] = useState('devices');
+  const [devices, setDevices] = useState([]);
+  const [open, setOpen] = useState(null);
+  const reload = async () => { try { setDevices(await api.listDevices()); } catch {} };
+  useEffect(() => { reload(); const t = setInterval(reload, 10000); return () => clearInterval(t); }, []);
+  return (
+    <div style={{ fontFamily: 'system-ui', maxWidth: 900, margin: '20px auto', padding: 12 }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between' }}>
+        <strong>Locker Admin ({admin.role})</strong>
+        <nav style={{ display: 'flex', gap: 8 }}>
+          <button onClick={() => setTab('devices')}>Devices</button>
+          {admin.role === 'super' && <button onClick={() => setTab('retailers')}>Retailers</button>}
+          <button onClick={() => setTab('enrol')}>Enrol</button>
+          <button onClick={onLogout}>Logout</button>
+        </nav>
+      </header>
+      {tab === 'retailers' && <Retailers />}
+      {tab === 'enrol' && <EnrolDevice onDone={() => { setTab('devices'); reload(); }} />}
+      {tab === 'devices' && (
+        <table border="1" cellPadding="6" style={{ width: '100%', marginTop: 12, borderCollapse: 'collapse' }}>
+          <thead><tr><th>ID</th><th>Model</th><th>Phone</th><th>Online</th><th>Locked</th><th>Next due</th><th>Balance</th><th>Actions</th></tr></thead>
+          <tbody>
+            {devices.map(d => (
+              <React.Fragment key={d.id}>
+                <tr>
+                  <td>{d.id}</td><td>{d.model}</td><td>{d.phone_number}</td>
+                  <td>{d.online ? 'online' : 'offline'}</td>
+                  <td>{d.locked ? 'LOCKED' : 'unlocked'}</td>
+                  <td>{d.nextDue || '-'}</td>
+                  <td>{d.balance ? paiseToRupees(d.balance) : 0}</td>
+                  <td>
+                    <button onClick={async () => { await api.lock(d.id); reload(); }}>Lock</button>
+                    <button onClick={async () => { await api.unlock(d.id); reload(); }}>Unlock</button>
+                    <button onClick={() => setOpen(open === d.id ? null : d.id)}>Instalments</button>
+                  </td>
+                </tr>
+                {open === d.id && (
+                  <tr><td colSpan="8"><Instalments deviceId={d.id} onPaid={reload} /></td></tr>
+                )}
+              </React.Fragment>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}

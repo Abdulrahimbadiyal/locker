@@ -119,6 +119,12 @@ export function adminRouter(db) {
     return dev;
   };
 
+  r.get('/devices/:id/instalments', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const plan = db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(dev.id);
+    res.json(plan ? db.prepare('SELECT * FROM instalments WHERE plan_id=? ORDER BY seq').all(plan.id) : []);
+  });
+
   r.post('/devices/:id/lock', (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
     db.prepare("UPDATE devices SET status='locked' WHERE id=?").run(dev.id);
