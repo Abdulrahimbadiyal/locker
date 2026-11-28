@@ -88,6 +88,7 @@
 
   <div class="toolbar">
     <button id="pollnow">Poll now</button>
+    <button id="changesim">Change SIM</button>
     <button id="reset">Reset / unenrol</button>
   </div>
   <div class="log" id="log"></div>
@@ -95,7 +96,7 @@
 <script>
 (function () {
   var BASE = window.location.origin; // same origin as the API
-  var LSK = 'sim_device_token', LSS = 'sim_server_url', LSL = 'sim_locked';
+  var LSK = 'sim_device_token', LSS = 'sim_server_url', LSL = 'sim_locked', LSM = 'sim_sim_id';
   var token = null, locked = false, lockMessage = 'EMI overdue', contact = '', online = false;
   var pollTimer = null;
   var view = document.getElementById('view');
@@ -151,6 +152,8 @@
     { package: 'com.android.dialer', label: 'Phone', system: true },
     { package: 'com.android.settings', label: 'Settings', system: true }
   ];
+  var RESTR_LABELS = { wifiConfig: 'Wi-Fi config', usbTransfer: 'USB', appInstall: 'App install', uninstall: 'Uninstall', factoryReset: 'Factory reset', safeBoot: 'Safe mode', devOptions: 'Developer options' };
+  var activeRestr = [], simId = null;
   var blockedPkgs = [], cameraOff = false, alarmOn = false, alarmHold = null, shown = [];
   function renderNotifs() {
     document.getElementById('alarmbar').innerHTML = alarmOn ? '<div class="alarm">ALARM: device is ringing</div>' : '';
@@ -190,6 +193,7 @@
         (contact ? '<div class="muted">Support: ' + contact + '</div>' : '') +
         '<div class="muted" id="blockedline">' + (blockedPkgs.length ? 'Blocked apps: ' + escapeHtml(blockedPkgs.map(appLabel).join(', ')) : 'No apps blocked') + '</div>' +
         (cameraOff ? '<div class="muted" id="camline">Camera: disabled</div>' : '') +
+        '<div class="muted" id="restrline">' + (activeRestr.length ? 'Restrictions: ' + escapeHtml(activeRestr.map(function (k) { return RESTR_LABELS[k] || k; }).join(', ')) : 'No restrictions') + '</div>' +
       '</div>';
   }
   function renderLock() {
@@ -247,6 +251,10 @@
       if (nb.join(',') !== blockedPkgs.join(',')) { log('policy: blocked apps -> ' + (nb.length ? nb.map(appLabel).join(', ') : 'none')); }
       if (nc !== cameraOff) { log('policy: camera -> ' + (nc ? 'disabled' : 'enabled')); }
       blockedPkgs = nb; cameraOff = nc;
+      var rm = (s.restrictions && typeof s.restrictions === 'object') ? s.restrictions : {};
+      var nr = Object.keys(rm).filter(function (k) { return rm[k] === true; });
+      if (nr.join(',') !== activeRestr.join(',')) { log('policy: restrictions -> ' + (nr.length ? nr.map(function (k) { return RESTR_LABELS[k] || k; }).join(', ') : 'none')); }
+      activeRestr = nr;
       var na = s.alarm === true;
       if (na !== alarmOn) { log('alarm -> ' + (na ? 'RINGING' : 'stopped')); }
       if (!alarmHold) alarmOn = na;
@@ -281,8 +289,16 @@
     }).then(function () {
       return syncState();
     }).then(function () {
-      return api('/api/device/status', { method: 'POST', body: JSON.stringify({ locked: locked, deviceOwner: false, appVersion: 'sim-1.0' }) });
+      return api('/api/device/status', { method: 'POST', body: JSON.stringify({ locked: locked, deviceOwner: false, appVersion: 'sim-1.0', sim: currentSim() }) });
     }).catch(function (e) { setNet(false); log('poll err: ' + e.message); });
+  }
+
+  function currentSim() {
+    if (!simId) {
+      simId = localStorage.getItem(LSM);
+      if (!simId) { simId = 'sim-' + Math.random().toString(36).slice(2, 10); localStorage.setItem(LSM, simId); }
+    }
+    return simId;
   }
 
   function startTimer() {
@@ -306,9 +322,15 @@
   }
 
   document.getElementById('pollnow').addEventListener('click', function () { log('manual poll'); poll(); });
+  document.getElementById('changesim').addEventListener('click', function () {
+    simId = 'sim-' + Math.random().toString(36).slice(2, 10);
+    localStorage.setItem(LSM, simId);
+    log('SIM changed to ' + simId + ', reporting now');
+    poll();
+  });
   document.getElementById('reset').addEventListener('click', function () {
     localStorage.removeItem(LSK); localStorage.removeItem(LSS); localStorage.removeItem(LSL);
-    token = null; locked = false; contact = ''; blockedPkgs = []; cameraOff = false; alarmOn = false; if (alarmHold) { clearTimeout(alarmHold); alarmHold = null; } shown = []; renderNotifs(); if (pollTimer) clearInterval(pollTimer);
+    token = null; locked = false; contact = ''; blockedPkgs = []; activeRestr = []; cameraOff = false; alarmOn = false; if (alarmHold) { clearTimeout(alarmHold); alarmHold = null; } shown = []; renderNotifs(); if (pollTimer) clearInterval(pollTimer);
     log('reset: unenrolled (device keeps its token server-side; use a fresh license key to re-enrol)');
     renderEnrol();
   });
