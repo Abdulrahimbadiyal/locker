@@ -61,6 +61,7 @@ export function adminRouter(db) {
     if (scope && key.retailer_id !== scope) return res.status(403).json({ error: 'key not yours' });
     const info = db.prepare(`INSERT INTO devices(retailer_id,imei,model,phone_number,status,lock_message,contact_number)
       VALUES(?,?,?,?,'unlocked',?,?)`).run(key.retailer_id, imei, model, phoneNumber, lockMessage || 'EMI overdue', contactNumber || null);
+    db.prepare('UPDATE license_keys SET device_id=? WHERE key=?').run(info.lastInsertRowid, licenseKey);
     logEvent(db, { deviceId: info.lastInsertRowid, actor: `admin:${req.admin.id}`, kind: 'device_enrolled', detail: { imei, model } });
     res.status(201).json({ id: info.lastInsertRowid, status: 'unlocked', enrolCode: licenseKey });
   });
@@ -93,6 +94,9 @@ export function adminRouter(db) {
     const nums = [totalPrice, downPayment, instalmentAmount, months];
     if (!nums.every(Number.isInteger) || nums.some(n => n < 0) || months < 1 || downPayment > totalPrice
         || !/^\d{4}-\d{2}-\d{2}$/.test(startDate || '')) {
+      return res.status(400).json({ error: 'invalid plan' });
+    }
+    if (instalmentAmount <= 0 || instalmentAmount * (months - 1) > (totalPrice - downPayment)) {
       return res.status(400).json({ error: 'invalid plan' });
     }
     if (db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(id)) {

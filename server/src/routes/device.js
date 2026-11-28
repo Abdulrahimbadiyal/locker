@@ -11,7 +11,11 @@ export function deviceRouter(db) {
     const key = db.prepare('SELECT * FROM license_keys WHERE key=?').get(licenseKey);
     if (!key) return res.status(400).json({ error: 'unknown key' });
     if (key.status === 'activated') return res.status(400).json({ error: 'key already used' });
-    let device = db.prepare('SELECT * FROM devices WHERE retailer_id=? AND device_token_hash IS NULL ORDER BY id').get(key.retailer_id);
+    let device = null;
+    if (key.device_id) device = db.prepare('SELECT * FROM devices WHERE id=? AND device_token_hash IS NULL').get(key.device_id);
+    if (!device && !key.device_id) {
+      device = db.prepare('SELECT * FROM devices WHERE retailer_id=? AND device_token_hash IS NULL ORDER BY id').get(key.retailer_id);
+    }
     if (!device) {
       const info = db.prepare("INSERT INTO devices(retailer_id,imei,model,phone_number,status) VALUES(?,?,?,?,'unlocked')")
         .run(key.retailer_id, imei, model, phoneNumber);
@@ -40,10 +44,16 @@ export function deviceRouter(db) {
     res.json({ ok: true });
   });
 
+  r.get('/state', (req, res) => {
+    const d = db.prepare('SELECT * FROM devices WHERE id=?').get(req.device.id);
+    res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number });
+  });
+
   r.post('/status', (req, res) => {
     const { locked, deviceOwner, appVersion } = req.body || {};
-    db.prepare('UPDATE devices SET status=?, online_last_seen=? WHERE id=?')
-      .run(locked ? 'locked' : 'unlocked', new Date().toISOString(), req.device.id);
+    const now = new Date().toISOString();
+    db.prepare('UPDATE devices SET reported_locked=?, reported_at=?, online_last_seen=? WHERE id=?')
+      .run(locked ? 1 : 0, now, now, req.device.id);
     logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'status', detail: { deviceOwner, appVersion } });
     res.json({ ok: true });
   });

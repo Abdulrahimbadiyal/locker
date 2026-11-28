@@ -31,3 +31,13 @@ test('enrol device then attach EMI plan generates instalments', async () => {
   assert.equal((await p.json()).instalments.length, 2);
   srv.close();
 });
+
+test('plan with a negative final instalment is rejected', async () => {
+  const { srv, base, H, key } = await ctx();
+  const d = await (await fetch(base + '/api/admin/devices', { method: 'POST', headers: H,
+    body: JSON.stringify({ licenseKey: key, imei: '3570', model: 'Pixel', phoneNumber: '900' }) })).json();
+  const p = await fetch(base + `/api/admin/devices/${d.id}/plan`, { method: 'POST', headers: H,
+    body: JSON.stringify({ totalPrice: 1000000, downPayment: 0, instalmentAmount: 600000, months: 3, startDate: '2026-01-10' }) });
+  assert.equal(p.status, 400);
+  srv.close();
+});

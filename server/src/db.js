@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS devices (
   imei TEXT, model TEXT, phone_number TEXT,
   status TEXT NOT NULL CHECK(status IN ('unlocked','locked')) DEFAULT 'unlocked',
   online_last_seen TEXT, enrolled_at TEXT, device_token_hash TEXT,
-  lock_message TEXT, contact_number TEXT
+  lock_message TEXT, contact_number TEXT,
+  reported_locked INTEGER, reported_at TEXT
 );
 CREATE TABLE IF NOT EXISTS emi_plans (
   id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id),
@@ -79,5 +80,8 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
 
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
+  for (const col of ['reported_locked INTEGER', 'reported_at TEXT']) {
+    try { db.exec(`ALTER TABLE devices ADD COLUMN ${col}`); } catch (e) { /* already exists */ }
+  }
   return db;
 }
