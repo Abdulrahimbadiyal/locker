@@ -2,6 +2,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import { signAdmin, requireAdmin } from './auth.js';
+import { adminRouter } from './routes/admin.js';
 
 export function createApp(db) {
   const app = express();
@@ -21,6 +22,8 @@ export function createApp(db) {
 
   app.post('/api/admin/logout', (req, res) => { res.clearCookie('locker_admin'); res.json({ ok: true }); });
   app.get('/api/admin/me', requireAdmin, (req, res) => res.json(req.admin));
+
+  app.use('/api/admin', adminRouter(db));
 
   app.locals.db = db;
   return app;
