@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS retailers (
 CREATE TABLE IF NOT EXISTS admins (
   id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id),
   email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN ('super','retailer')), created_at TEXT NOT NULL
+  role TEXT NOT NULL CHECK(role IN ('super','retailer','staff')), created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS license_keys (
   id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL,
@@ -148,6 +148,20 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
       );
       INSERT INTO commands SELECT id,device_id,type,payload_json,status,created_at,acked_at,result_json FROM commands_old;
       DROP TABLE commands_old;`))();
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+  // Phase 6: widen admins.role CHECK to allow 'staff' (rebuild once)
+  const admSql = db.prepare("SELECT sql FROM sqlite_master WHERE name='admins'").get().sql;
+  if (!admSql.includes("'staff'")) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.transaction(() => db.exec(`ALTER TABLE admins RENAME TO admins_old;
+      CREATE TABLE admins (
+        id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id),
+        email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('super','retailer','staff')), created_at TEXT NOT NULL
+      );
+      INSERT INTO admins SELECT id,retailer_id,email,password_hash,role,created_at FROM admins_old;
+      DROP TABLE admins_old;`))();
     db.exec('PRAGMA foreign_keys = ON');
   }
   return db;
