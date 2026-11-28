@@ -1,0 +1,16 @@
+# Node
+node_modules/
+*.log
+server/.env
+server/*.sqlite
+server/*.db
+
+# Flutter / Android
+app/build/
+app/.dart_tool/
+app/android/.gradle/
+app/android/app/build/
+*.apk
+
+# Misc
+.DS_Store
