@@ -30,6 +30,7 @@ export default function AppPolicy({ deviceId, onBack, onLogout }) {
 
   const save = async () => {
     setSaving(true);
+    setErr('');
     try { await api.setAppPolicy(deviceId, [...blocked], camera); onBack(); }
     catch (e) { fail(e); setSaving(false); }
   };
@@ -48,7 +49,7 @@ export default function AppPolicy({ deviceId, onBack, onLogout }) {
             {apps.map(a => (
               <li key={a.package} style={{ margin: '4px 0' }}>
                 <label>
-                  <input type="checkbox" disabled={!a.blockable} checked={a.blockable && blocked.has(a.package)} onChange={() => toggle(a.package)} />{' '}
+                  <input type="checkbox" disabled={!a.blockable} checked={!!(a.blockable && blocked.has(a.package))} onChange={() => toggle(a.package)} />{' '}
                   {a.label || a.package} <small>{a.package}{a.blockable ? '' : ' (protected)'}</small>
                 </label>
               </li>

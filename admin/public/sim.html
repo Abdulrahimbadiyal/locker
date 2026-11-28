@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Locker Device Simulator</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    gap: 14px; padding: 24px 12px 40px;
+    font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+    background: #eef1f5; color: #1a1a1a;
+  }
+  h1 { font-size: 18px; margin: 0; font-weight: 700; }
+  .sub { font-size: 12px; color: #5a6472; margin: -6px 0 2px; text-align: center; max-width: 360px; }
+  .phone {
+    width: 320px; height: 620px; background: #000; border-radius: 40px; padding: 12px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.35); position: relative;
+  }
+  .screen {
+    width: 100%; height: 100%; background: #fff; border-radius: 30px; overflow: hidden;
+    display: flex; flex-direction: column; position: relative;
+  }
+  .statusbar {
+    height: 30px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 18px; font-size: 11px; color: #333; flex: none;
+  }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .dot.on { background: #2e9e4f; } .dot.off { background: #b0b7c0; }
+  .appbar { background: #1f2937; color: #fff; padding: 12px 16px; font-weight: 600; font-size: 15px; flex: none; }
+  .body { flex: 1; overflow-y: auto; padding: 18px 16px; display: flex; flex-direction: column; gap: 12px; }
+  label { font-size: 12px; color: #4b5563; display: block; margin-bottom: 4px; }
+  input[type=text] {
+    width: 100%; padding: 10px 11px; border: 1px solid #cbd3dd; border-radius: 9px; font-size: 14px;
+  }
+  input[type=text]:focus { outline: none; border-color: #2563eb; }
+  .consent { font-size: 12px; color: #374151; line-height: 1.45; background: #f3f5f8; padding: 11px; border-radius: 9px; }
+  .agree { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #111; }
+  button.primary {
+    width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #2563eb; color: #fff;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  button.primary:disabled { background: #a9b6cc; cursor: not-allowed; }
+  .err { color: #c0362c; font-size: 12.5px; }
+  /* status screen */
+  .center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 20px; }
+  .ok-ico { font-size: 60px; }
+  .muted { color: #5a6472; font-size: 13px; }
+  /* lock screen */
+  .lock { flex: 1; background: #7f1210; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 26px; text-align: center; }
+  .lock .ico { font-size: 64px; }
+  .lock .msg { font-size: 20px; font-weight: 700; }
+  .lock .note { color: #ffd9d6; font-size: 13px; }
+  .lock button {
+    width: 100%; padding: 11px; border-radius: 9px; font-size: 14px; font-weight: 600; cursor: pointer; border: 0;
+  }
+  .lock .contact { background: #fff; color: #7f1210; }
+  .lock .sos { background: transparent; color: #fff; border: 1.5px solid #fff; }
+  .toolbar { display: flex; gap: 8px; }
+  .toolbar button {
+    font-size: 12px; padding: 7px 11px; border: 1px solid #cbd3dd; background: #fff; border-radius: 8px; cursor: pointer; color: #334;
+  }
+  .log {
+    width: 320px; max-width: 100%; background: #0f1117; color: #c7f0d8; font: 11px/1.5 ui-monospace, Menlo, monospace;
+    border-radius: 10px; padding: 10px 12px; height: 118px; overflow-y: auto; white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+  <h1>Customer App Simulator</h1>
+  <div class="sub">A web stand-in for the Android app. It calls the same device API (enrol, poll commands, reconcile state, report status) so you can test the lock loop without a phone. It cannot perform a real device lock.</div>
+
+  <div class="phone"><div class="screen" id="screen">
+    <div class="statusbar">
+      <span><span class="dot off" id="netdot"></span><span id="netlabel">not enrolled</span></span>
+      <span>100%</span>
+    </div>
+    <div id="view"></div>
+  </div></div>
+
+  <div class="toolbar">
+    <button id="pollnow">Poll now</button>
+    <button id="reset">Reset / unenrol</button>
+  </div>
+  <div class="log" id="log"></div>
+
+<script>
+(function () {
+  var BASE = window.location.origin; // same origin as the API
+  var LSK = 'sim_device_token', LSS = 'sim_server_url', LSL = 'sim_locked';
+  var token = null, locked = false, lockMessage = 'EMI overdue', contact = '', online = false;
+  var pollTimer = null;
+  var view = document.getElementById('view');
+  var logEl = document.getElementById('log');
+
+  function log(m) {
+    var t = new Date().toLocaleTimeString();
+    logEl.textContent += '[' + t + '] ' + m + '\n';
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function setNet(o) {
+    online = o;
+    document.getElementById('netdot').className = 'dot ' + (o ? 'on' : 'off');
+    document.getElementById('netlabel').textContent = token ? (o ? 'online' : 'offline') : 'not enrolled';
+  }
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+    if (token) opts.headers['Authorization'] = 'Bearer ' + token;
+    return fetch(BASE + path, opts).then(function (r) {
+      return r.text().then(function (t) {
+        var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {}
+        if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+        return j;
+      });
+    });
+  }
+
+  // ---------- screens ----------
+  function renderEnrol(err) {
+    setNet(false);
+    view.innerHTML =
+      '<div class="appbar">Activate device</div>' +
+      '<div class="body">' +
+        '<div><label>Server URL</label><input type="text" id="srv" value="' + BASE + '"></div>' +
+        '<div><label>Activation code</label><input type="text" id="code" placeholder="LK-XXXXXXXXXX"></div>' +
+        '<div><label>Your name</label><input type="text" id="name" placeholder="Customer name"></div>' +
+        '<div class="consent">This device is financed on an EMI plan. The retailer can lock it if instalments are overdue. Emergency calls always work. You consent to this device management.</div>' +
+        '<label class="agree"><input type="checkbox" id="agree"> I agree</label>' +
+        '<button class="primary" id="go" disabled>Activate</button>' +
+        (err ? '<div class="err">' + err + '</div>' : '') +
+      '</div>';
+    var agree = document.getElementById('agree'), go = document.getElementById('go');
+    agree.addEventListener('change', function () { go.disabled = !agree.checked; });
+    go.addEventListener('click', doEnrol);
+  }
+  function renderStatus() {
+    view.innerHTML =
+      '<div class="appbar">AppLocker</div>' +
+      '<div class="center">' +
+        '<div class="ok-ico">✅</div>' +
+        '<div>Device active. EMI plan in good standing.</div>' +
+        (contact ? '<div class="muted">Support: ' + contact + '</div>' : '') +
+      '</div>';
+  }
+  function renderLock() {
+    view.innerHTML =
+      '<div class="lock">' +
+        '<div class="ico">🔒</div>' +
+        '<div class="msg">' + escapeHtml(lockMessage) + '</div>' +
+        '<div class="note">This device is locked for an overdue EMI payment.</div>' +
+        (contact ? '<button class="contact" id="callc">📞 Contact retailer (' + contact + ')</button>' : '') +
+        '<button class="sos" id="sos">🆘 Emergency call</button>' +
+      '</div>';
+    if (contact) document.getElementById('callc').addEventListener('click', function () { alert('Real app dials ' + contact + ' via the native dialer. Emergency calling stays available even while locked.'); });
+    document.getElementById('sos').addEventListener('click', function () { alert('Real app dials 112. Emergency calling is never blocked by the lock.'); });
+  }
+  function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' })[c]; }); }
+
+  function renderCurrent() {
+    if (!token) { renderEnrol(); return; }
+    if (locked) renderLock(); else renderStatus();
+  }
+
+  // ---------- actions ----------
+  function doEnrol() {
+    var code = document.getElementById('code').value.trim();
+    var name = document.getElementById('name').value.trim();
+    var srv = document.getElementById('srv').value.trim();
+    if (srv) BASE = srv.replace(/\/+$/, '');
+    log('enrol: POST /api/device/enrol key=' + code);
+    api('/api/device/enrol', { method: 'POST', body: JSON.stringify({
+      licenseKey: code, imei: '990000000000001', model: 'Web Simulator', phoneNumber: '',
+      consent: { agreed: true, customerName: name, signatureText: name }
+    }) }).then(function (r) {
+      token = r.deviceToken;
+      lockMessage = r.lockMessage || 'EMI overdue';
+      contact = r.contactNumber || '';
+      localStorage.setItem(LSK, token); localStorage.setItem(LSS, BASE);
+      log('enrolled: deviceId=' + r.deviceId);
+      setNet(true);
+      renderCurrent();
+      syncState().then(poll);
+      startTimer();
+    }).catch(function (e) { log('enrol failed: ' + e.message); renderEnrol(e.message); });
+  }
+
+  function syncState() {
+    if (!token) return Promise.resolve();
+    return api('/api/device/state').then(function (s) {
+      var desired = s.locked === true;
+      if (s.lockMessage) lockMessage = s.lockMessage;
+      if (typeof s.contact === 'string') contact = s.contact;
+      if (desired !== locked) { log('state reconcile -> ' + (desired ? 'LOCKED' : 'unlocked')); }
+      locked = desired; localStorage.setItem(LSL, locked ? '1' : '0');
+      renderCurrent();
+    }).catch(function (e) { log('state err: ' + e.message); });
+  }
+
+  function poll() {
+    if (!token) return Promise.resolve();
+    return api('/api/device/commands').then(function (cmds) {
+      setNet(true);
+      var chain = Promise.resolve();
+      (cmds || []).forEach(function (c) {
+        chain = chain.then(function () {
+          log('command: ' + c.type + ' (id ' + c.id + ')');
+          if (c.type === 'LOCK') locked = true;
+          if (c.type === 'UNLOCK') locked = false;
+          localStorage.setItem(LSL, locked ? '1' : '0');
+          renderCurrent();
+          return api('/api/device/commands/' + c.id + '/ack', { method: 'POST', body: JSON.stringify({ ok: true, detail: 'sim' }) });
+        });
+      });
+      return chain;
+    }).then(function () {
+      return syncState();
+    }).then(function () {
+      return api('/api/device/status', { method: 'POST', body: JSON.stringify({ locked: locked, deviceOwner: false, appVersion: 'sim-1.0' }) });
+    }).catch(function (e) { setNet(false); log('poll err: ' + e.message); });
+  }
+
+  function startTimer() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(poll, 5000); // faster than the app's 30s, for testing
+  }
+
+  function restore() {
+    token = localStorage.getItem(LSK);
+    var savedSrv = localStorage.getItem(LSS);
+    if (savedSrv) BASE = savedSrv;
+    locked = localStorage.getItem(LSL) === '1';
+    if (token) {
+      log('restored session (base ' + BASE + ')');
+      renderCurrent();
+      syncState().then(poll); startTimer();
+    } else {
+      renderEnrol();
+    }
+  }
+
+  document.getElementById('pollnow').addEventListener('click', function () { log('manual poll'); poll(); });
+  document.getElementById('reset').addEventListener('click', function () {
+    localStorage.removeItem(LSK); localStorage.removeItem(LSS); localStorage.removeItem(LSL);
+    token = null; locked = false; contact = ''; if (pollTimer) clearInterval(pollTimer);
+    log('reset: unenrolled (device keeps its token server-side; use a fresh license key to re-enrol)');
+    renderEnrol();
+  });
+
+  restore();
+})();
+</script>
+</body>
+</html>

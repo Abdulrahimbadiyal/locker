@@ -147,8 +147,9 @@ export function adminRouter(db) {
     const { blockedPackages, cameraDisabled } = req.body || {};
     if (!Array.isArray(blockedPackages)) return res.status(400).json({ error: 'blockedPackages must be an array' });
     const reported = new Set(db.prepare('SELECT package FROM device_apps WHERE device_id=?').all(dev.id).map(x => x.package));
+    const alreadyBlocked = new Set(db.prepare('SELECT package FROM blocked_apps WHERE device_id=?').all(dev.id).map(x => x.package));
     for (const p of blockedPackages) {
-      if (typeof p !== 'string' || !reported.has(p) || !isBlockable(p)) {
+      if (typeof p !== 'string' || !isBlockable(p) || !(reported.has(p) || alreadyBlocked.has(p))) {
         return res.status(400).json({ error: 'invalid package' });
       }
     }

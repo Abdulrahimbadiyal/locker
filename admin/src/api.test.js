@@ -35,5 +35,6 @@ describe('app policy api', () => {
     expect(global.fetch.mock.calls[0][0]).toBe('/api/admin/devices/7/apps');
     expect(global.fetch.mock.calls[1][0]).toBe('/api/admin/devices/7/app-policy');
     expect(global.fetch.mock.calls[0][1].method).toBe('GET');
+    expect(global.fetch.mock.calls[1][1].method).toBe('GET');
   });
 });

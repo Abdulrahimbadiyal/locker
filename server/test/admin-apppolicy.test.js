@@ -113,3 +113,20 @@ test('unknown device id on apps list is 404', async () => {
     assert.equal((await fetch(s.base + '/api/admin/devices/9999/apps', { headers: s.H })).status, 404);
   } finally { srv?.close(); }
 });
+
+test('stale blocked package (uninstalled) can still be re-saved', async () => {
+  let srv;
+  try {
+    const { db, srv: s_, base, H, a } = await setup();
+    srv = s_;
+    const url = `${base}/api/admin/devices/${a.deviceId}/app-policy`;
+    const post = (blocked, cam = false) => fetch(url, { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: blocked, cameraDisabled: cam }) });
+    assert.equal((await post(['com.instagram.android'])).status, 200);
+    reportApps(db, a.deviceId, [{ package: 'com.android.dialer', label: 'Phone', system: true }]);
+    assert.equal((await post(['com.instagram.android'], true)).status, 200);
+    const pol = await (await fetch(url, { headers: H })).json();
+    assert.deepEqual(pol.blockedPackages, ['com.instagram.android']);
+    assert.equal(pol.cameraDisabled, true);
+    assert.equal((await post(['never.seen'])).status, 400);
+  } finally { if (srv) srv.close(); }
+});
