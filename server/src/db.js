@@ -74,6 +74,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS notifications_inst_stage ON notifications(inst
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS device_locations (
+  id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id),
+  lat REAL NOT NULL, lng REAL NOT NULL, accuracy REAL, at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS device_locations_dev ON device_locations(device_id, id);
 `;
 
 // Driver: Node's built-in node:sqlite (better-sqlite3 failed to compile on Node 26).
@@ -120,6 +125,11 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
   if (!devCols.includes('restrictions_json')) db.exec("ALTER TABLE devices ADD COLUMN restrictions_json TEXT NOT NULL DEFAULT '{}'");
   if (!devCols.includes('last_sim')) db.exec('ALTER TABLE devices ADD COLUMN last_sim TEXT');
   if (!devCols.includes('sim_changed_at')) db.exec('ALTER TABLE devices ADD COLUMN sim_changed_at TEXT');
+  // Phase 5: last known location and per-device SMS secret (hash only)
+  if (!devCols.includes('last_lat')) db.exec('ALTER TABLE devices ADD COLUMN last_lat REAL');
+  if (!devCols.includes('last_lng')) db.exec('ALTER TABLE devices ADD COLUMN last_lng REAL');
+  if (!devCols.includes('last_loc_at')) db.exec('ALTER TABLE devices ADD COLUMN last_loc_at TEXT');
+  if (!devCols.includes('sms_secret_hash')) db.exec('ALTER TABLE devices ADD COLUMN sms_secret_hash TEXT');
   // Phase 3: per-retailer automation overrides (NULL = inherit the global settings rows)
   const retCols = db.prepare('PRAGMA table_info(retailers)').all().map(c => c.name);
   if (!retCols.includes('auto_lock_enabled')) db.exec('ALTER TABLE retailers ADD COLUMN auto_lock_enabled INTEGER');

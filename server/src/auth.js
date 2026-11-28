@@ -8,6 +8,10 @@ export function newDeviceToken() {
   const raw = crypto.randomBytes(32).toString('hex');
   return { raw, hash: hashToken(raw) };
 }
+export function newSmsSecret() {
+  const raw = crypto.randomBytes(24).toString('hex');
+  return { raw, hash: hashToken(raw) };
+}
 export const signAdmin = (payload) => jwt.sign(payload, secret(), { expiresIn: '12h' });
 export function verifyAdmin(token) {
   try { return jwt.verify(token, secret(), { algorithms: ['HS256'] }); } catch { return null; }
