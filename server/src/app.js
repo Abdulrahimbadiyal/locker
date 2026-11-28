@@ -1,6 +1,8 @@
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { signAdmin, requireAdmin } from './auth.js';
 import { adminRouter } from './routes/admin.js';
 import { deviceRouter } from './routes/device.js';
@@ -26,6 +28,12 @@ export function createApp(db) {
 
   app.use('/api/admin', adminRouter(db));
   app.use('/api/device', deviceRouter(db));
+
+  app.get('/api/health', (req, res) => res.json({ ok: true }));
+  const __dir = path.dirname(fileURLToPath(import.meta.url));
+  const spa = path.join(__dir, '..', 'public', 'admin');
+  app.use('/admin', express.static(spa));
+  app.get('/admin/*', (req, res) => res.sendFile(path.join(spa, 'index.html')));
 
   app.locals.db = db;
   return app;
