@@ -58,6 +58,10 @@
   }
   .lock .contact { background: #fff; color: #7f1210; }
   .lock .sos { background: transparent; color: #fff; border: 1.5px solid #fff; }
+  .notifs { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 0; flex: none; }
+  .notif { background: #eef4ff; border-left: 3px solid #2563eb; border-radius: 6px; padding: 6px 9px; font-size: 12px; }
+  .notif b { display: block; }
+  .alarm { background: #c0362c; color: #fff; text-align: center; font-weight: 700; font-size: 13px; padding: 7px; flex: none; }
   .toolbar { display: flex; gap: 8px; }
   .toolbar button {
     font-size: 12px; padding: 7px 11px; border: 1px solid #cbd3dd; background: #fff; border-radius: 8px; cursor: pointer; color: #334;
@@ -77,7 +81,9 @@
       <span><span class="dot off" id="netdot"></span><span id="netlabel">not enrolled</span></span>
       <span>100%</span>
     </div>
-    <div id="view"></div>
+    <div id="alarmbar"></div>
+    <div class="notifs" id="notifs"></div>
+    <div id="view" style="flex:1;display:flex;flex-direction:column;min-height:0"></div>
   </div></div>
 
   <div class="toolbar">
@@ -145,7 +151,26 @@
     { package: 'com.android.dialer', label: 'Phone', system: true },
     { package: 'com.android.settings', label: 'Settings', system: true }
   ];
-  var blockedPkgs = [], cameraOff = false;
+  var blockedPkgs = [], cameraOff = false, alarmOn = false, shown = [];
+  function renderNotifs() {
+    document.getElementById('alarmbar').innerHTML = alarmOn ? '<div class="alarm">ALARM: device is ringing</div>' : '';
+    document.getElementById('notifs').innerHTML = shown.map(function (n) {
+      return '<div class="notif"><b>' + escapeHtml(n.title || 'Notification') + '</b>' + escapeHtml(n.body || '') + '</div>';
+    }).join('');
+  }
+  function handleNotifs(list) {
+    var chain = Promise.resolve();
+    list.forEach(function (n) {
+      chain = chain.then(function () {
+        log('notification: ' + (n.title || '') + ' - ' + (n.body || '') + ' (' + (n.kind || '') + ', id ' + n.id + ')');
+        shown.push(n); if (shown.length > 3) shown.shift();
+        renderNotifs();
+        return api('/api/device/notifications/' + n.id + '/ack', { method: 'POST', body: '{}' })
+          .catch(function (e) { log('notification ack failed: ' + e.message); });
+      });
+    });
+    return chain;
+  }
   function appLabel(pkg) {
     for (var i = 0; i < FAKE_APPS.length; i++) if (FAKE_APPS[i].package === pkg) return FAKE_APPS[i].label;
     return pkg;
@@ -221,8 +246,13 @@
       if (nb.join(',') !== blockedPkgs.join(',')) { log('policy: blocked apps -> ' + (nb.length ? nb.map(appLabel).join(', ') : 'none')); }
       if (nc !== cameraOff) { log('policy: camera -> ' + (nc ? 'disabled' : 'enabled')); }
       blockedPkgs = nb; cameraOff = nc;
+      var na = s.alarm === true;
+      if (na !== alarmOn) { log('alarm -> ' + (na ? 'RINGING' : 'stopped')); }
+      alarmOn = na;
       locked = desired; localStorage.setItem(LSL, locked ? '1' : '0');
       renderCurrent();
+      renderNotifs();
+      return handleNotifs(Array.isArray(s.pendingNotifications) ? s.pendingNotifications : []);
     }).catch(function (e) { log('state err: ' + e.message); });
   }
 
@@ -272,7 +302,7 @@
   document.getElementById('pollnow').addEventListener('click', function () { log('manual poll'); poll(); });
   document.getElementById('reset').addEventListener('click', function () {
     localStorage.removeItem(LSK); localStorage.removeItem(LSS); localStorage.removeItem(LSL);
-    token = null; locked = false; contact = ''; blockedPkgs = []; cameraOff = false; if (pollTimer) clearInterval(pollTimer);
+    token = null; locked = false; contact = ''; blockedPkgs = []; cameraOff = false; alarmOn = false; shown = []; renderNotifs(); if (pollTimer) clearInterval(pollTimer);
     log('reset: unenrolled (device keeps its token server-side; use a fresh license key to re-enrol)');
     renderEnrol();
   });
