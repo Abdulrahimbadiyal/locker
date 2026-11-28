@@ -4,6 +4,8 @@ import Retailers from './Retailers.jsx';
 import EnrolDevice from './EnrolDevice.jsx';
 import AppPolicy from './AppPolicy.jsx';
 import Restrictions from './Restrictions.jsx';
+import Location from './Location.jsx';
+import SmsCommand from './SmsCommand.jsx';
 import Automation from './Automation.jsx';
 
 const ErrLine = ({ err }) => (err ? <div style={{ color: '#b00020', fontSize: 13, margin: '6px 0' }}>{err}</div> : null);
@@ -56,6 +58,8 @@ export default function Dashboard({ admin, onLogout }) {
   const [open, setOpen] = useState(null);
   const [appsFor, setAppsFor] = useState(null);
   const [restrFor, setRestrFor] = useState(null);
+  const [locFor, setLocFor] = useState(null);
+  const [smsFor, setSmsFor] = useState(null);
   const [notesFor, setNotesFor] = useState(null);
   const [msgFor, setMsgFor] = useState(null);
   const [msgForm, setMsgForm] = useState({ lockMessage: '', contactNumber: '' });
@@ -102,7 +106,10 @@ export default function Dashboard({ admin, onLogout }) {
       {tab === 'devices' && restrFor !== null && (
         <Restrictions deviceId={restrFor} onBack={() => { setRestrFor(null); reload(); }} onLogout={onLogout} />
       )}
-      {tab === 'devices' && appsFor === null && restrFor === null && (
+      {tab === 'devices' && locFor !== null && (
+        <Location deviceId={locFor} onBack={() => { setLocFor(null); reload(); }} onLogout={onLogout} />
+      )}
+      {tab === 'devices' && appsFor === null && restrFor === null && locFor === null && (
         <table border="1" cellPadding="6" style={{ width: '100%', marginTop: 12, borderCollapse: 'collapse' }}>
           <thead><tr><th>ID</th><th>Model</th><th>Phone</th><th>Online</th><th>Locked</th><th>Next due</th><th>Balance</th><th>Actions</th></tr></thead>
           <tbody>
@@ -116,6 +123,11 @@ export default function Dashboard({ admin, onLogout }) {
                     {(d.blockedCount > 0 || d.cameraDisabled) && (
                       <div style={{ fontSize: 12, color: '#555' }}>
                         {[d.blockedCount > 0 ? `${d.blockedCount} blocked` : '', d.cameraDisabled ? 'Cam off' : ''].filter(Boolean).join(', ')}
+                      </div>
+                    )}
+                    {d.lastLocation && (
+                      <div style={{ fontSize: 12, color: '#555' }}>
+                        <a href={`https://www.google.com/maps?q=${d.lastLocation.lat},${d.lastLocation.lng}`} target="_blank" rel="noreferrer">Last location</a>
                       </div>
                     )}
                     {d.restrictionCount > 0 && (
@@ -135,6 +147,8 @@ export default function Dashboard({ admin, onLogout }) {
                     <button onClick={() => setOpen(open === d.id ? null : d.id)}>Instalments</button>
                     <button onClick={() => setAppsFor(d.id)}>Apps</button>
                     <button onClick={() => setRestrFor(d.id)}>Restrictions</button>
+                    <button onClick={() => setLocFor(d.id)}>Location</button>
+                    <button onClick={() => setSmsFor(smsFor === d.id ? null : d.id)}>SMS command</button>
                     <button onClick={cmd(api.remind, d.id, 'Reminder')}>Remind</button>
                     <button onClick={cmd(api.alarm, d.id, 'Alarm')}>Alarm</button>
                     <button onClick={() => openMsg(d)}>Message</button>
@@ -147,6 +161,9 @@ export default function Dashboard({ admin, onLogout }) {
                     <input placeholder="Contact number" value={msgForm.contactNumber} onChange={e => setMsgForm({ ...msgForm, contactNumber: e.target.value })} />{' '}
                     <button onClick={() => sendMsg(d.id)}>Save message</button>
                   </td></tr>
+                )}
+                {smsFor === d.id && (
+                  <tr><td colSpan="8"><SmsCommand deviceId={d.id} onLogout={onLogout} /></td></tr>
                 )}
                 {notesFor === d.id && (
                   <tr><td colSpan="8"><Notifications deviceId={d.id} refreshKey={notesKey} /></td></tr>

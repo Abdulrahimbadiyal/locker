@@ -106,3 +106,21 @@ describe('restrictions api', () => {
     expect(global.fetch.mock.calls[0][1].method).toBe('POST');
   });
 });
+
+describe('location and sms api', () => {
+  it('deviceLocations GETs the locations url', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ([]) });
+    await api.deviceLocations(7);
+    expect(global.fetch.mock.calls[0][0]).toBe('/api/admin/devices/7/locations');
+    expect(global.fetch.mock.calls[0][1].method).toBe('GET');
+  });
+  it('smsCommand POSTs the cmd', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ text: 'LOCKER:LOCK:1:ab' }) });
+    const r = await api.smsCommand(7, 'LOCK');
+    const [url, opts] = global.fetch.mock.calls[0];
+    expect(url).toBe('/api/admin/devices/7/sms-command');
+    expect(opts.method).toBe('POST');
+    expect(JSON.parse(opts.body)).toEqual({ cmd: 'LOCK' });
+    expect(r.text).toBe('LOCKER:LOCK:1:ab');
+  });
+});

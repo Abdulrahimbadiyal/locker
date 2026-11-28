@@ -47,5 +47,7 @@ export const api = {
   setMessage: (id, lockMessage, contactNumber) =>
     req('POST', `/api/admin/devices/${id}/message`, { lockMessage, contactNumber }),
   paymentLink: (instalmentId) => req('POST', `/api/admin/instalments/${instalmentId}/payment-link`),
-  deviceNotifications: (id) => req('GET', `/api/admin/devices/${id}/notifications`)
+  deviceNotifications: (id) => req('GET', `/api/admin/devices/${id}/notifications`),
+  deviceLocations: (id) => req('GET', `/api/admin/devices/${id}/locations`),
+  smsCommand: (id, cmd) => req('POST', `/api/admin/devices/${id}/sms-command`, { cmd })
 };
