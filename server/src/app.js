@@ -3,6 +3,7 @@ import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import { signAdmin, requireAdmin } from './auth.js';
 import { adminRouter } from './routes/admin.js';
+import { deviceRouter } from './routes/device.js';
 
 export function createApp(db) {
   const app = express();
@@ -24,6 +25,7 @@ export function createApp(db) {
   app.get('/api/admin/me', requireAdmin, (req, res) => res.json(req.admin));
 
   app.use('/api/admin', adminRouter(db));
+  app.use('/api/device', deviceRouter(db));
 
   app.locals.db = db;
   return app;
