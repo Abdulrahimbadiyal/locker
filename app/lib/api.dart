@@ -63,9 +63,23 @@ class DeviceApi {
     await _json(r);
   }
 
+  // Pure decode of the /state payload: keeps all server fields and guarantees
+  // typed, defaulted blockedPackages (List<String>) and cameraDisabled (bool).
+  static Map<String, dynamic> parseState(Map<String, dynamic> m) {
+    final raw = m['blockedPackages'];
+    final blocked = raw is List ? raw.whereType<String>().toList() : <String>[];
+    return {...m, 'blockedPackages': blocked, 'cameraDisabled': m['cameraDisabled'] == true};
+  }
+
   Future<Map<String, dynamic>> getState(String token) async {
     final r = await _c.get(Uri.parse('$base/api/device/state'), headers: _auth(token));
-    return _json(r);
+    return parseState(await _json(r));
+  }
+
+  Future<void> reportApps(String token, List<Map<String, dynamic>> apps) async {
+    final r = await _c.post(Uri.parse('$base/api/device/apps'),
+        headers: _auth(token), body: jsonEncode({'apps': apps}));
+    await _json(r);
   }
 
   Future<void> reportStatus(String token, {required bool locked, required bool deviceOwner}) async {
