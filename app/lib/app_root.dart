@@ -49,8 +49,19 @@ class _AppRootState extends State<AppRoot> {
     if (state.token != null) {
       if (state.locked) { try { await bridge.lock(state.lockMessage); } catch (_) {} }
       await _syncState();
+      _reportApps();
       _poll();
     }
+  }
+
+  // Apps rarely change, so report once after enrol and once on restore (not every poll).
+  Future<void> _reportApps() async {
+    final t = state.token;
+    if (t == null) return;
+    try {
+      final apps = await bridge.listApps();
+      if (apps.isNotEmpty) await api.reportApps(t, apps);
+    } catch (_) {/* offline: try next launch */}
   }
 
   Future<void> _persistLocked() async {
@@ -75,6 +86,8 @@ class _AppRootState extends State<AppRoot> {
       state.setLocked(desired);
       if (desired) { await bridge.lock(state.lockMessage); } else { await bridge.unlock(); }
       await _persistLocked();
+      final blocked = (s['blockedPackages'] as List?)?.cast<String>() ?? const <String>[];
+      await bridge.applyAppPolicy(blocked, s['cameraDisabled'] == true);
     } catch (_) {/* offline: keep last state */}
   }
 
@@ -105,6 +118,7 @@ class _AppRootState extends State<AppRoot> {
       try { await const FlutterSecureStorage().write(key: 'server_url', value: base); } catch (_) {/* best effort */}
       setState(() { _base = base; api = DeviceApi(base); });
       state.setSession(t, message: msg, contactNumber: contact);
+      _reportApps();
       _poll();
     });
     if (state.locked) return LockScreen(message: state.lockMessage, contact: state.contact);
