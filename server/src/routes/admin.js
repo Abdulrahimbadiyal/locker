@@ -80,8 +80,10 @@ export function adminRouter(db) {
       const balance = unpaid.reduce((s, i) => s + i.amount, 0);
       const nextDue = unpaid[0]?.due_date || null;
       const online = d.online_last_seen && (now - new Date(d.online_last_seen)) < 120000;
+      const blockedCount = db.prepare('SELECT COUNT(*) n FROM blocked_apps WHERE device_id=?').get(d.id).n;
       const { device_token_hash, ...safe } = d;
-      return { ...safe, locked: d.status === 'locked', online: !!online, nextDue, balance };
+      return { ...safe, locked: d.status === 'locked', online: !!online, nextDue, balance,
+        blockedCount, cameraDisabled: !!d.camera_disabled };
     }));
   });
 

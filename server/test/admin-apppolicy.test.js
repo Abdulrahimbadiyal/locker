@@ -80,3 +80,16 @@ test('retailer isolation on app policy', async () => {
   assert.deepEqual(db.prepare('SELECT * FROM blocked_apps WHERE device_id=?').all(b.deviceId), []);
   srv.close();
 });
+
+test('devices list includes blockedCount and cameraDisabled', async () => {
+  const { srv, base, H, a, b } = await setup();
+  await fetch(`${base}/api/admin/devices/${a.deviceId}/app-policy`, { method: 'POST', headers: H, body: JSON.stringify({ blockedPackages: ['com.instagram.android'], cameraDisabled: true }) });
+  const list = await (await fetch(base + '/api/admin/devices', { headers: H })).json();
+  const da = list.find(d => d.id === a.deviceId);
+  const dbb = list.find(d => d.id === b.deviceId);
+  assert.equal(da.blockedCount, 1);
+  assert.equal(da.cameraDisabled, true);
+  assert.equal(dbb.blockedCount, 0);
+  assert.equal(dbb.cameraDisabled, false);
+  srv.close();
+});
