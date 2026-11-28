@@ -23,7 +23,7 @@ const dueMs = (inst) => new Date(inst.due_date + 'T00:00:00Z').getTime();
 export function evaluateDevice(db, deviceId, now = new Date()) {
   const dev = db.prepare('SELECT * FROM devices WHERE id=?').get(deviceId);
   const result = { autoLocked: false, reminders: 0 };
-  if (!dev) return result;
+  if (!dev || !dev.device_token_hash || !dev.enrolled_at) return result; // only enrolled devices
   const plan = db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(deviceId);
   if (!plan) return result;
   const insts = db.prepare('SELECT * FROM instalments WHERE plan_id=? ORDER BY seq').all(plan.id);
@@ -36,9 +36,11 @@ export function evaluateDevice(db, deviceId, now = new Date()) {
     const since = dev.manual_unlock_at ? new Date(dev.manual_unlock_at).getTime() : -Infinity;
     const trigger = insts.some(i => isOverdue(i, now) && dueMs(i) + s.graceDays * DAY <= t && dueMs(i) + s.graceDays * DAY > since);
     if (trigger) {
-      db.prepare("UPDATE devices SET status='locked' WHERE id=?").run(deviceId);
-      enqueue(db, deviceId, 'LOCK', { message: dev.lock_message, reason: 'overdue' });
-      logEvent(db, { deviceId, actor: 'system', kind: 'auto_locked', detail: { graceDays: s.graceDays } });
+      db.transaction(() => {
+        db.prepare("UPDATE devices SET status='locked' WHERE id=?").run(deviceId);
+        enqueue(db, deviceId, 'LOCK', { message: dev.lock_message, reason: 'overdue' });
+        logEvent(db, { deviceId, actor: 'system', kind: 'auto_locked', detail: { graceDays: s.graceDays } });
+      })();
       result.autoLocked = true;
     }
   }

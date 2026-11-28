@@ -1,11 +1,12 @@
 import express from 'express';
-import { verifyWebhook, settleInstalment } from '../services/payments.js';
+import { verifyWebhook, settleInstalment, stubPaymentsEnabled } from '../services/payments.js';
 
 export function paymentsRouter(db) {
   const r = express.Router();
 
   // No admin auth: the provider signature is the credential.
   r.post('/webhook', (req, res) => {
+    if (!stubPaymentsEnabled()) return res.status(404).json({ error: 'not found' });
     if (!verifyWebhook(req.body)) return res.status(401).json({ error: 'bad signature' });
     const { instalmentId, status } = req.body;
     if (status !== 'paid') return res.status(400).json({ error: 'unsupported status' });

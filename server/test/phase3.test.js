@@ -191,7 +191,7 @@ test('/state returns pendingNotifications and alarm; ack removes the notificatio
     assert.equal(st.pendingNotifications[0].title, 'Hi');
     assert.equal(st.alarm, true);
     const cmds = await (await fetch(base + '/api/device/commands', { headers: a.DH })).json();
-    assert.deepEqual(cmds.map(c => c.type), ['REMIND', 'ALARM']);
+    assert.deepEqual(cmds.map(c => c.type), ['ALARM']); // remind uses the push path only
     for (const c of cmds) {
       const r = await post(`/api/device/commands/${c.id}/ack`, a.DH, { ok: true });
       assert.equal(r.status, 200);
@@ -359,5 +359,101 @@ test('admin pay route still auto-unlocks via the shared helper', async () => {
     db.prepare("UPDATE devices SET status='locked' WHERE id=?").run(a.deviceId);
     const r = await (await post(`/api/admin/instalments/${inst}/pay`, a.RH)).json();
     assert.deepEqual(r, { paid: true, autoUnlocked: true });
+  } finally { srv.close(); }
+});
+
+test('manual unlock, then a later instalment crossing overdue+grace auto-locks again', async () => {
+  const { db, srv, mk } = await setup();
+  try {
+    const a = await mk('A');
+    planDueOn(db, a.deviceId, '2026-01-10');
+    db.prepare("UPDATE instalments SET due_date='2026-02-10' WHERE seq=2").run();
+    enable(db, a.retailerId, 0);
+    evaluateDevice(db, a.deviceId, new Date('2026-01-11T00:00:00Z'));
+    assert.equal(status(db, a.deviceId), 'locked');
+    db.prepare("UPDATE devices SET status='unlocked', manual_unlock_at='2026-01-12T00:00:00Z' WHERE id=?").run(a.deviceId);
+    evaluateDevice(db, a.deviceId, new Date('2026-01-13T00:00:00Z'));
+    assert.equal(status(db, a.deviceId), 'unlocked');
+    evaluateDevice(db, a.deviceId, new Date('2026-02-11T00:00:00Z'));
+    assert.equal(status(db, a.deviceId), 'locked');
+  } finally { srv.close(); }
+});
+
+test('an automation error does not break GET /state or /commands', async () => {
+  const { db, srv, base, mk } = await setup();
+  const orig = console.error; console.error = () => {};
+  try {
+    const a = await mk('A');
+    planDueOn(db, a.deviceId, '2020-01-10');
+    db.exec('DROP TABLE settings'); // makes evaluateDevice throw
+    assert.throws(() => evaluateDevice(db, a.deviceId, new Date()));
+    const st = await fetch(base + '/api/device/state', { headers: a.DH });
+    assert.equal(st.status, 200);
+    assert.equal((await st.json()).locked, false);
+    assert.equal((await fetch(base + '/api/device/commands', { headers: a.DH })).status, 200);
+  } finally { console.error = orig; srv.close(); }
+});
+
+test('webhook on an already-unlocked device returns ok without unlock', async () => {
+  const { db, srv, mk, post } = await setup();
+  try {
+    const a = await mk('A');
+    const inst = planDueOn(db, a.deviceId, '2020-01-10');
+    const r = await (await post('/api/payments/webhook', J, { instalmentId: inst, status: 'paid', signature: 'test-sig' })).json();
+    assert.deepEqual(r, { ok: true, autoUnlocked: false });
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM commands WHERE type='UNLOCK'").get().n, 0);
+  } finally { srv.close(); }
+});
+
+test('webhook is 404 when stub payments are not enabled (production default)', async () => {
+  const { db, srv, mk, post } = await setup();
+  const prev = { n: process.env.NODE_ENV, e: process.env.ENABLE_STUB_PAYMENTS };
+  try {
+    const a = await mk('A');
+    const inst = planDueOn(db, a.deviceId, '2020-01-10');
+    process.env.NODE_ENV = 'production'; delete process.env.ENABLE_STUB_PAYMENTS;
+    const r = await post('/api/payments/webhook', J, { instalmentId: inst, status: 'paid', signature: 'test-sig' });
+    assert.equal(r.status, 404);
+    assert.equal(db.prepare('SELECT paid_at FROM instalments WHERE id=?').get(inst).paid_at, null);
+    // enabled explicitly in production, but the default signature is not accepted without STUB_PAYMENT_SIGNATURE
+    process.env.ENABLE_STUB_PAYMENTS = '1';
+    assert.equal((await post('/api/payments/webhook', J, { instalmentId: inst, status: 'paid', signature: 'test-sig' })).status, 401);
+    process.env.STUB_PAYMENT_SIGNATURE = 'custom-sig';
+    assert.equal((await post('/api/payments/webhook', J, { instalmentId: inst, status: 'paid', signature: 'custom-sig' })).status, 200);
+  } finally {
+    delete process.env.STUB_PAYMENT_SIGNATURE;
+    for (const [k, v] of [['NODE_ENV', prev.n], ['ENABLE_STUB_PAYMENTS', prev.e]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    srv.close();
+  }
+});
+
+test('automation skips unenrolled devices', async () => {
+  const { db, srv, mk } = await setup();
+  try {
+    const a = await mk('A');
+    planDueOn(db, a.deviceId, '2020-01-10');
+    enable(db, a.retailerId, 0);
+    db.prepare('UPDATE devices SET device_token_hash=NULL, enrolled_at=NULL WHERE id=?').run(a.deviceId);
+    evaluateDevice(db, a.deviceId, new Date('2020-02-01T00:00:00Z'));
+    assert.equal(status(db, a.deviceId), 'unlocked');
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM notifications').get().n, 0);
+  } finally { srv.close(); }
+});
+
+test('/state hides reminders for paid instalments and alarms older than 10 minutes', async () => {
+  const { db, srv, base, mk, post } = await setup();
+  try {
+    const a = await mk('A');
+    const inst = planDueOn(db, a.deviceId, '2020-01-10');
+    evaluateDevice(db, a.deviceId, new Date('2020-01-11T00:00:00Z'));
+    let st = await (await fetch(base + '/api/device/state', { headers: a.DH })).json();
+    assert.ok(st.pendingNotifications.length >= 1);
+    db.prepare("UPDATE instalments SET paid_at='x', status='paid' WHERE id=?").run(inst);
+    st = await (await fetch(base + '/api/device/state', { headers: a.DH })).json();
+    assert.equal(st.pendingNotifications.length, 0);
+    await post(`/api/admin/devices/${a.deviceId}/alarm`, a.RH);
+    db.prepare("UPDATE commands SET created_at='2020-01-01T00:00:00.000Z' WHERE type='ALARM'").run();
+    st = await (await fetch(base + '/api/device/state', { headers: a.DH })).json();
+    assert.equal(st.alarm, false);
   } finally { srv.close(); }
 });

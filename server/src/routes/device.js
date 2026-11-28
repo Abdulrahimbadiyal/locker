@@ -8,6 +8,12 @@ import { render } from '../services/notifications.js';
 export function deviceRouter(db) {
   const r = express.Router();
 
+  // Automation must never break the poll loop that carries lock state.
+  const safeEvaluate = (deviceId) => {
+    try { evaluateDevice(db, deviceId, new Date()); }
+    catch (e) { console.error('automation failed for device', deviceId, e); }
+  };
+
   r.post('/enrol', (req, res) => {
     const { licenseKey, imei, model, phoneNumber, consent } = req.body || {};
     if (!consent || consent.agreed !== true) return res.status(400).json({ error: 'consent required' });
@@ -40,7 +46,7 @@ export function deviceRouter(db) {
   r.use(requireDevice(db));
 
   r.get('/commands', (req, res) => {
-    evaluateDevice(db, req.device.id, new Date()); // lazy automation: polling drives auto-lock
+    safeEvaluate(req.device.id); // lazy automation: polling drives auto-lock
     res.json(takePending(db, req.device.id));
   });
 
@@ -58,14 +64,15 @@ export function deviceRouter(db) {
   });
 
   r.get('/state', (req, res) => {
-    evaluateDevice(db, req.device.id, new Date());
+    safeEvaluate(req.device.id);
     const d = db.prepare('SELECT * FROM devices WHERE id=?').get(req.device.id);
     const pol = getPolicy(db, req.device.id);
     const pendingNotifications = db.prepare(
-      "SELECT * FROM notifications WHERE device_id=? AND channel='push' AND sent_at IS NULL ORDER BY id").all(d.id)
+      `SELECT n.* FROM notifications n LEFT JOIN instalments i ON i.id=n.instalment_id
+       WHERE n.device_id=? AND n.channel='push' AND n.sent_at IS NULL AND (i.id IS NULL OR i.paid_at IS NULL) ORDER BY n.id`).all(d.id)
       .map(n => ({ id: n.id, ...render(n.template, JSON.parse(n.data_json || '{}')), kind: n.stage }));
-    // alarm: true while an ALARM command is unacked (pending or sent); the device acks it when done
-    const alarm = !!db.prepare("SELECT 1 FROM commands WHERE device_id=? AND type='ALARM' AND status IN ('pending','sent')").get(d.id);
+    // alarm: true while an ALARM command is unacked and under 10 minutes old
+    const alarm = !!db.prepare("SELECT 1 FROM commands WHERE device_id=? AND type='ALARM' AND status IN ('pending','sent') AND created_at > ?").get(d.id, new Date(Date.now() - 600000).toISOString());
     res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number,
       blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled, pendingNotifications, alarm });
   });

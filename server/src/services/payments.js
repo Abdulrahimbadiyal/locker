@@ -1,11 +1,26 @@
 // PaymentProvider interface: createPaymentLink(instalmentId) -> url, verifyWebhook(body) -> bool.
 // The default StubPaymentProvider is local only; a real provider verifies its own signature.
+import crypto from 'node:crypto';
 import { shouldAutoUnlock } from './emi.js';
 import { logEvent, enqueue } from './commands.js';
 
+// The stub webhook is a dev/test tool: off in production unless ENABLE_STUB_PAYMENTS=1.
+export const stubPaymentsEnabled = () =>
+  process.env.ENABLE_STUB_PAYMENTS === '1' || process.env.NODE_ENV !== 'production';
+
+// Expected signature: STUB_PAYMENT_SIGNATURE, defaulting to 'test-sig' outside production only.
+const expectedSignature = () =>
+  process.env.STUB_PAYMENT_SIGNATURE || (process.env.NODE_ENV !== 'production' ? 'test-sig' : null);
+
 export class StubPaymentProvider {
   createPaymentLink(instalmentId) { return `/_stub/pay/${instalmentId}`; }
-  verifyWebhook(body) { return !!body && body.signature === 'test-sig'; }
+  verifyWebhook(body) {
+    const expected = expectedSignature();
+    const got = body && body.signature;
+    if (!expected || typeof got !== 'string') return false;
+    const a = Buffer.from(got), b = Buffer.from(expected);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
 }
 
 let provider = new StubPaymentProvider();

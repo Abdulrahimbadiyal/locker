@@ -222,10 +222,9 @@ export function adminRouter(db) {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
     const { title, body } = req.body || {};
     const data = { title: typeof title === 'string' ? title : undefined, body: typeof body === 'string' ? body : undefined };
-    const commandId = enqueue(db, dev.id, 'REMIND', data);
     const n = notify(db, { deviceId: dev.id, channel: 'push', stage: 'manual', template: 'manual_remind', data });
     logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'remind_sent' });
-    res.json({ commandId, notificationId: n.id });
+    res.json({ notificationId: n.id });
   });
 
   r.post('/devices/:id/alarm', (req, res) => {
