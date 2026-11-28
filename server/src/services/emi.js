@@ -16,3 +16,16 @@ export function buildSchedule({ totalPrice, downPayment, instalmentAmount, month
   }
   return rows;
 }
+
+export function isOverdue(inst, now = new Date()) {
+  if (inst.paid_at) return false;
+  return new Date(inst.due_date + 'T00:00:00Z') < now;
+}
+
+export function anyOverdue(instalments, now = new Date()) {
+  return instalments.some(i => isOverdue(i, now));
+}
+
+export function shouldAutoUnlock({ deviceStatus, instalments, now = new Date() }) {
+  return deviceStatus === 'locked' && !anyOverdue(instalments, now);
+}
