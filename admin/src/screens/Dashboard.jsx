@@ -7,6 +7,9 @@ import Restrictions from './Restrictions.jsx';
 import Location from './Location.jsx';
 import SmsCommand from './SmsCommand.jsx';
 import Automation from './Automation.jsx';
+import Staff from './Staff.jsx';
+import Reports from './Reports.jsx';
+import { can } from '../capabilities.js';
 
 const ErrLine = ({ err }) => (err ? <div style={{ color: '#b00020', fontSize: 13, margin: '6px 0' }}>{err}</div> : null);
 
@@ -53,6 +56,7 @@ function Notifications({ deviceId, refreshKey }) {
 }
 
 export default function Dashboard({ admin, onLogout }) {
+  const role = admin.role;
   const [tab, setTab] = useState('devices');
   const [devices, setDevices] = useState([]);
   const [open, setOpen] = useState(null);
@@ -89,17 +93,21 @@ export default function Dashboard({ admin, onLogout }) {
         <strong>Locker Admin ({admin.role})</strong>
         <nav style={{ display: 'flex', gap: 8 }}>
           <button onClick={() => setTab('devices')}>Devices</button>
-          {admin.role === 'super' && <button onClick={() => setTab('retailers')}>Retailers</button>}
-          <button onClick={() => setTab('enrol')}>Enrol</button>
-          <button onClick={() => setTab('automation')}>Automation</button>
+          {role === 'super' && <button onClick={() => setTab('retailers')}>Retailers</button>}
+          {can(role, 'create_device') && <button onClick={() => setTab('enrol')}>Enrol</button>}
+          {can(role, 'set_automation') && <button onClick={() => setTab('automation')}>Automation</button>}
+          {can(role, 'manage_admins') && <button onClick={() => setTab('staff')}>Staff</button>}
+          {can(role, 'view_reports') && <button onClick={() => setTab('reports')}>Reports</button>}
           <button onClick={onLogout}>Logout</button>
         </nav>
       </header>
       <ErrLine err={err} />
       {info && <div style={{ fontSize: 13, margin: '6px 0' }}>{info}</div>}
-      {tab === 'retailers' && <Retailers />}
-      {tab === 'automation' && <Automation onLogout={onLogout} />}
-      {tab === 'enrol' && <EnrolDevice onDone={() => { setTab('devices'); reload(); }} />}
+      {tab === 'retailers' && role === 'super' && <Retailers />}
+      {tab === 'staff' && can(role, 'manage_admins') && <Staff role={role} onLogout={onLogout} />}
+      {tab === 'reports' && <Reports onLogout={onLogout} />}
+      {tab === 'automation' && can(role, 'set_automation') && <Automation onLogout={onLogout} />}
+      {tab === 'enrol' && can(role, 'create_device') && <EnrolDevice onDone={() => { setTab('devices'); reload(); }} />}
       {tab === 'devices' && appsFor !== null && (
         <AppPolicy deviceId={appsFor} onBack={() => { setAppsFor(null); reload(); }} onLogout={onLogout} />
       )}
@@ -145,10 +153,10 @@ export default function Dashboard({ admin, onLogout }) {
                     <button onClick={act(api.lock, d.id)}>Lock</button>
                     <button onClick={act(api.unlock, d.id)}>Unlock</button>
                     <button onClick={() => setOpen(open === d.id ? null : d.id)}>Instalments</button>
-                    <button onClick={() => setAppsFor(d.id)}>Apps</button>
-                    <button onClick={() => setRestrFor(d.id)}>Restrictions</button>
+                    {can(role, 'set_app_policy') && <button onClick={() => setAppsFor(d.id)}>Apps</button>}
+                    {can(role, 'set_restrictions') && <button onClick={() => setRestrFor(d.id)}>Restrictions</button>}
                     <button onClick={() => setLocFor(d.id)}>Location</button>
-                    <button onClick={() => setSmsFor(smsFor === d.id ? null : d.id)}>SMS command</button>
+                    {can(role, 'sms_command') && <button onClick={() => setSmsFor(smsFor === d.id ? null : d.id)}>SMS command</button>}
                     <button onClick={cmd(api.remind, d.id, 'Reminder')}>Remind</button>
                     <button onClick={cmd(api.alarm, d.id, 'Alarm')}>Alarm</button>
                     <button onClick={() => openMsg(d)}>Message</button>
