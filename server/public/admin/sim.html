@@ -136,6 +136,25 @@
     agree.addEventListener('change', function () { go.disabled = !agree.checked; });
     go.addEventListener('click', doEnrol);
   }
+  var FAKE_APPS = [
+    { package: 'com.instagram.android', label: 'Instagram', system: false },
+    { package: 'com.facebook.katana', label: 'Facebook', system: false },
+    { package: 'com.whatsapp', label: 'WhatsApp', system: false },
+    { package: 'com.google.android.youtube', label: 'YouTube', system: false },
+    { package: 'com.android.chrome', label: 'Chrome', system: false },
+    { package: 'com.android.dialer', label: 'Phone', system: true },
+    { package: 'com.android.settings', label: 'Settings', system: true }
+  ];
+  var blockedPkgs = [], cameraOff = false;
+  function appLabel(pkg) {
+    for (var i = 0; i < FAKE_APPS.length; i++) if (FAKE_APPS[i].package === pkg) return FAKE_APPS[i].label;
+    return pkg;
+  }
+  function reportApps() {
+    return api('/api/device/apps', { method: 'POST', body: JSON.stringify({ apps: FAKE_APPS }) })
+      .then(function () { log('reported ' + FAKE_APPS.length + ' installed apps'); })
+      .catch(function (e) { log('report apps failed: ' + e.message); });
+  }
   function renderStatus() {
     view.innerHTML =
       '<div class="appbar">AppLocker</div>' +
@@ -143,6 +162,8 @@
         '<div class="ok-ico">✅</div>' +
         '<div>Device active. EMI plan in good standing.</div>' +
         (contact ? '<div class="muted">Support: ' + contact + '</div>' : '') +
+        '<div class="muted" id="blockedline">' + (blockedPkgs.length ? 'Blocked apps: ' + escapeHtml(blockedPkgs.map(appLabel).join(', ')) : 'No apps blocked') + '</div>' +
+        (cameraOff ? '<div class="muted" id="camline">Camera: disabled</div>' : '') +
       '</div>';
   }
   function renderLock() {
@@ -182,6 +203,7 @@
       log('enrolled: deviceId=' + r.deviceId);
       setNet(true);
       renderCurrent();
+      reportApps();
       syncState().then(poll);
       startTimer();
     }).catch(function (e) { log('enrol failed: ' + e.message); renderEnrol(e.message); });
@@ -194,6 +216,11 @@
       if (s.lockMessage) lockMessage = s.lockMessage;
       if (typeof s.contact === 'string') contact = s.contact;
       if (desired !== locked) { log('state reconcile -> ' + (desired ? 'LOCKED' : 'unlocked')); }
+      var nb = Array.isArray(s.blockedPackages) ? s.blockedPackages : [];
+      var nc = s.cameraDisabled === true;
+      if (nb.join(',') !== blockedPkgs.join(',')) { log('policy: blocked apps -> ' + (nb.length ? nb.map(appLabel).join(', ') : 'none')); }
+      if (nc !== cameraOff) { log('policy: camera -> ' + (nc ? 'disabled' : 'enabled')); }
+      blockedPkgs = nb; cameraOff = nc;
       locked = desired; localStorage.setItem(LSL, locked ? '1' : '0');
       renderCurrent();
     }).catch(function (e) { log('state err: ' + e.message); });
@@ -235,6 +262,7 @@
     if (token) {
       log('restored session (base ' + BASE + ')');
       renderCurrent();
+      reportApps();
       syncState().then(poll); startTimer();
     } else {
       renderEnrol();
@@ -244,7 +272,7 @@
   document.getElementById('pollnow').addEventListener('click', function () { log('manual poll'); poll(); });
   document.getElementById('reset').addEventListener('click', function () {
     localStorage.removeItem(LSK); localStorage.removeItem(LSS); localStorage.removeItem(LSL);
-    token = null; locked = false; contact = ''; if (pollTimer) clearInterval(pollTimer);
+    token = null; locked = false; contact = ''; blockedPkgs = []; cameraOff = false; if (pollTimer) clearInterval(pollTimer);
     log('reset: unenrolled (device keeps its token server-side; use a fresh license key to re-enrol)');
     renderEnrol();
   });
