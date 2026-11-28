@@ -7,6 +7,7 @@ import { settleInstalment, createPaymentLink } from '../services/payments.js';
 import { runAll, getSettings } from '../services/automation.js';
 import { notify } from '../services/notifications.js';
 import { getRestrictions, setRestrictions } from '../services/restrictions.js';
+import { LOCATION_HISTORY_CAP } from '../services/location.js';
 import { getPickerList, getPolicy, setPolicy, isBlockable } from '../services/apppolicy.js';
 
 const genKey = () => 'LK-' + crypto.randomBytes(5).toString('hex').toUpperCase();
@@ -85,11 +86,12 @@ export function adminRouter(db) {
       const nextDue = unpaid[0]?.due_date || null;
       const online = d.online_last_seen && (now - new Date(d.online_last_seen)) < 120000;
       const blockedCount = db.prepare('SELECT COUNT(*) n FROM blocked_apps WHERE device_id=?').get(d.id).n;
-      const { device_token_hash, last_sim, sim_changed_at, restrictions_json, ...safe } = d;
+      const { device_token_hash, sms_secret_hash, last_sim, sim_changed_at, restrictions_json, last_lat, last_lng, last_loc_at, ...safe } = d;
       const restrictions = getRestrictions(db, d.id);
       return { ...safe, locked: d.status === 'locked', online: !!online, nextDue, balance,
         blockedCount, cameraDisabled: !!d.camera_disabled,
-        restrictions, restrictionCount: Object.values(restrictions).filter(Boolean).length, simChanged: sim_changed_at != null };
+        restrictions, restrictionCount: Object.values(restrictions).filter(Boolean).length, simChanged: sim_changed_at != null,
+        lastLocation: last_loc_at ? { lat: last_lat, lng: last_lng, at: last_loc_at } : null };
     }));
   });
 
@@ -131,6 +133,12 @@ export function adminRouter(db) {
     if (scope && dev.retailer_id !== scope) { res.status(403).json({ error: 'not yours' }); return null; }
     return dev;
   };
+
+  r.get('/devices/:id/locations', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    res.json(db.prepare('SELECT lat,lng,accuracy,at FROM device_locations WHERE device_id=? ORDER BY id DESC LIMIT ?')
+      .all(dev.id, LOCATION_HISTORY_CAP));
+  });
 
   r.get('/devices/:id/instalments', (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
