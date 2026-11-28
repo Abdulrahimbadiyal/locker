@@ -2,6 +2,24 @@ import 'package:flutter/services.dart';
 
 class LockBridge {
   static const _ch = MethodChannel('com.locker.app/lock');
+
+  // Native calls 'smsCommand' after it enforces an accepted SMS lock/unlock.
+  void setSmsCommandListener(void Function() onCommand) {
+    _ch.setMethodCallHandler((call) async {
+      if (call.method == 'smsCommand') onCommand();
+      return null;
+    });
+  }
+
+  // Returns and clears the last accepted SMS command ('LOCK' / 'UNLOCK') or null.
+  Future<String?> takePendingSmsCommand() async {
+    try {
+      return await _ch.invokeMethod<String>('takePendingSmsCommand');
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<bool> isDeviceOwner() async => (await _ch.invokeMethod<bool>('isDeviceOwner')) ?? false;
   Future<Map> deviceInfo() async => (await _ch.invokeMethod<Map>('deviceInfo')) ?? {};
   Future<void> lock(String message) => _ch.invokeMethod('lock', {'message': message});

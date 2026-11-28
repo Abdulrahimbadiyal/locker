@@ -27,6 +27,7 @@ class _AppRootState extends State<AppRoot> {
   void initState() {
     super.initState();
     state.addListener(() => setState(() {}));
+    bridge.setSmsCommandListener(_applyPendingSms);
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _poll());
     _restoreSession();
   }
@@ -52,6 +53,22 @@ class _AppRootState extends State<AppRoot> {
       _reportApps();
       _poll();
     }
+  }
+
+  // An SMS LOCK/UNLOCK was accepted natively (possibly with no network): mirror it here.
+  Future<void> _applyPendingSms() async {
+    try {
+      final cmd = await bridge.takePendingSmsCommand();
+      if (cmd == 'LOCK') {
+        state.setLocked(true);
+        try { await bridge.lock(state.lockMessage); } catch (_) {}
+        await _persistLocked();
+      } else if (cmd == 'UNLOCK') {
+        state.setLocked(false);
+        try { await bridge.unlock(); } catch (_) {}
+        await _persistLocked();
+      }
+    } catch (_) {/* best effort */}
   }
 
   // Apps rarely change, so report once after enrol and once on restore (not every poll).
@@ -98,6 +115,7 @@ class _AppRootState extends State<AppRoot> {
   Future<void> _poll() async {
     final t = state.token;
     if (t == null) return;
+    await _applyPendingSms();
     try {
       final cmds = await api.fetchCommands(t);
       for (final c in cmds) {

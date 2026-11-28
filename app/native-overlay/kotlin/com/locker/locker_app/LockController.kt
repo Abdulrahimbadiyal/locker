@@ -7,7 +7,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.os.Build
+import android.os.UserManager
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 
 class LockController(private val context: Context) {
   companion object {
@@ -83,5 +89,129 @@ class LockController(private val context: Context) {
       } catch (e: Throwable) { /* not device owner or unsupported: best effort */ }
     }
     try { dpm.setCameraDisabled(admin, cameraDisabled) } catch (e: Throwable) { /* best effort */ }
+  }
+
+  // Phase 4: map the server's restriction keys to DevicePolicyManager user restrictions.
+  // Reconciled idempotently on every call. Device Owner and API 23 required; a non-owner
+  // or unsupported device is a silent no-op. The locker's own uninstall is always blocked.
+  @Synchronized
+  fun applyRestrictions(restrictions: Map<String, Boolean>) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+    val owner = try { isDeviceOwner() } catch (e: Throwable) { false }
+    if (!owner) return
+    val keyMap = mapOf(
+      "wifiConfig" to UserManager.DISALLOW_CONFIG_WIFI,
+      "usbTransfer" to UserManager.DISALLOW_USB_FILE_TRANSFER,
+      "appInstall" to UserManager.DISALLOW_INSTALL_APPS,
+      "uninstall" to UserManager.DISALLOW_UNINSTALL_APPS,
+      "factoryReset" to UserManager.DISALLOW_FACTORY_RESET,
+      "safeBoot" to UserManager.DISALLOW_SAFE_BOOT,
+      "devOptions" to UserManager.DISALLOW_DEBUGGING_FEATURES
+    )
+    for ((key, restriction) in keyMap) {
+      try {
+        if (restrictions[key] == true) dpm.addUserRestriction(admin, restriction)
+        else dpm.clearUserRestriction(admin, restriction)
+      } catch (e: Throwable) { /* unsupported on this device: skip this key */ }
+    }
+    try { dpm.setUninstallBlocked(admin, context.packageName, true) } catch (e: Throwable) {}
+  }
+
+  // Device Owner can grant its own runtime permissions silently. Best effort.
+  fun grantOwnPermissions(permissions: List<String>) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+    if (!(try { isDeviceOwner() } catch (e: Throwable) { false })) return
+    for (p in permissions) {
+      try {
+        dpm.setPermissionGrantState(admin, context.packageName, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
+      } catch (e: Throwable) {}
+    }
+  }
+
+  private fun has(permission: String): Boolean =
+    try { context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED } catch (e: Throwable) { false }
+
+  // Phase 4: a stable, non-reversible SIM identifier (hashed). "" when unknown,
+  // "absent" when no SIM is inserted. Needs READ_PHONE_STATE.
+  fun readSim(): String {
+    try {
+      if (!has(android.Manifest.permission.READ_PHONE_STATE)) return ""
+      val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return ""
+      if (tm.simState == TelephonyManager.SIM_STATE_ABSENT) return "absent"
+      val parts = mutableListOf<String>()
+      try {
+        val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+        @Suppress("MissingPermission")
+        val subs = sm?.activeSubscriptionInfoList
+        if (subs != null) {
+          for (s in subs) { parts.add(s.subscriptionId.toString() + "/" + (s.iccId ?: "")) }
+        }
+      } catch (e: Throwable) {}
+      if (parts.isEmpty()) {
+        try {
+          @Suppress("DEPRECATION", "MissingPermission")
+          val serial = tm.simSerialNumber
+          if (!serial.isNullOrEmpty()) parts.add(serial)
+        } catch (e: Throwable) {}
+      }
+      if (parts.isEmpty()) {
+        val op = try { tm.simOperator ?: "" } catch (e: Throwable) { "" }
+        if (op.isEmpty()) return ""
+        parts.add(op)
+      }
+      return SmsReceiver.sha256Hex(parts.sorted().joinToString("|")).substring(0, 32)
+    } catch (e: Throwable) { return "" }
+  }
+
+  // Phase 5: the freshest last-known fix across GPS and network. No new dependency.
+  fun readLocation(): Map<String, Double>? {
+    try {
+      if (!has(android.Manifest.permission.ACCESS_FINE_LOCATION)) return null
+      val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+      var best: Location? = null
+      for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+        try {
+          @Suppress("MissingPermission")
+          val loc = lm.getLastKnownLocation(provider)
+          if (loc != null && (best == null || loc.time > best.time)) best = loc
+        } catch (e: Throwable) {}
+      }
+      val b = best ?: return null
+      return mapOf("lat" to b.latitude, "lng" to b.longitude, "accuracy" to b.accuracy.toDouble())
+    } catch (e: Throwable) { return null }
+  }
+
+  // Phase 5: compare the clock to the server-supplied offline deadline. The highest
+  // clock value ever seen is remembered so rolling the clock back does not defeat it.
+  fun offlineLockCheck(offlineLockAfterMillis: Long): Boolean {
+    return try {
+      val prefs = context.getSharedPreferences(SmsReceiver.PREFS, Context.MODE_PRIVATE)
+      val now = maxOf(System.currentTimeMillis(), prefs.getLong("max_seen_ms", 0L))
+      prefs.edit().putLong("max_seen_ms", now).apply()
+      offlineLockAfterMillis > 0 && now > offlineLockAfterMillis
+    } catch (e: Throwable) { false }
+  }
+
+  // SMS lock when no Activity could be started: at least turn the screen off.
+  fun lockNowFallback() {
+    try { dpm.lockNow() } catch (e: Throwable) {}
+  }
+
+  fun storeSmsSecret(rawSecret: String) {
+    if (rawSecret.isEmpty()) return
+    try {
+      context.getSharedPreferences(SmsReceiver.PREFS, Context.MODE_PRIVATE).edit()
+        .putString(SmsReceiver.KEY_HASH, SmsReceiver.sha256Hex(rawSecret)).apply()
+    } catch (e: Throwable) {}
+  }
+
+  // Returns and clears the last accepted SMS command ("LOCK"/"UNLOCK") or null.
+  fun takePendingSmsCommand(): String? {
+    return try {
+      val prefs = context.getSharedPreferences(SmsReceiver.PREFS, Context.MODE_PRIVATE)
+      val c = prefs.getString(SmsReceiver.KEY_PENDING, null)
+      if (c != null) prefs.edit().remove(SmsReceiver.KEY_PENDING).apply()
+      c
+    } catch (e: Throwable) { null }
   }
 }
