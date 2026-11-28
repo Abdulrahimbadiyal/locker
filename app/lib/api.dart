@@ -68,8 +68,29 @@ class DeviceApi {
   static Map<String, dynamic> parseState(Map<String, dynamic> m) {
     final raw = m['blockedPackages'];
     final blocked = raw is List ? raw.whereType<String>().toList() : <String>[];
-    return {...m, 'blockedPackages': blocked, 'cameraDisabled': m['cameraDisabled'] == true};
+    final rawN = m['pendingNotifications'];
+    final notifs = rawN is List
+        ? rawN.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
+    final rawR = m['restrictions'];
+    final restr = <String, bool>{
+      for (final k in restrictionKeys) k: rawR is Map && rawR[k] == true,
+    };
+    final rawO = m['offlineLockAfter'];
+    return {
+      ...m,
+      'blockedPackages': blocked,
+      'cameraDisabled': m['cameraDisabled'] == true,
+      'pendingNotifications': notifs,
+      'alarm': m['alarm'] == true,
+      'restrictions': restr,
+      'offlineLockAfter': rawO is String && rawO.isNotEmpty ? rawO : null,
+    };
   }
+
+  static const restrictionKeys = [
+    'wifiConfig', 'usbTransfer', 'appInstall', 'uninstall', 'factoryReset', 'safeBoot', 'devOptions'
+  ];
 
   Future<Map<String, dynamic>> getState(String token) async {
     final r = await _c.get(Uri.parse('$base/api/device/state'), headers: _auth(token));
@@ -82,9 +103,25 @@ class DeviceApi {
     await _json(r);
   }
 
-  Future<void> reportStatus(String token, {required bool locked, required bool deviceOwner}) async {
+  Future<void> reportStatus(String token, {required bool locked, required bool deviceOwner, String? sim}) async {
     final r = await _c.post(Uri.parse('$base/api/device/status'),
-        headers: _auth(token), body: jsonEncode({'locked': locked, 'deviceOwner': deviceOwner, 'appVersion': appVersion}));
+        headers: _auth(token),
+        body: jsonEncode({
+          'locked': locked, 'deviceOwner': deviceOwner, 'appVersion': appVersion,
+          if (sim != null && sim.isNotEmpty) 'sim': sim,
+        }));
+    await _json(r);
+  }
+
+  Future<void> ackNotification(String token, int id) async {
+    final r = await _c.post(Uri.parse('$base/api/device/notifications/$id/ack'),
+        headers: _auth(token), body: jsonEncode({}));
+    await _json(r);
+  }
+
+  Future<void> reportLocation(String token, double lat, double lng, double accuracy) async {
+    final r = await _c.post(Uri.parse('$base/api/device/location'),
+        headers: _auth(token), body: jsonEncode({'lat': lat, 'lng': lng, 'accuracy': accuracy}));
     await _json(r);
   }
 }

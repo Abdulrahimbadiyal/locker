@@ -21,4 +21,61 @@ class LockBridge {
       await _ch.invokeMethod('applyAppPolicy', {'blocked': blocked, 'cameraDisabled': cameraDisabled});
     } catch (_) {/* not device owner or unsupported: no-op */}
   }
+
+  Future<void> showNotification(String title, String body) async {
+    try {
+      await _ch.invokeMethod('showNotification', {'title': title, 'body': body});
+    } catch (_) {/* best effort */}
+  }
+
+  Future<void> ringAlarm() async {
+    try {
+      await _ch.invokeMethod('ringAlarm');
+    } catch (_) {/* best effort */}
+  }
+
+  Future<void> applyRestrictions(Map<String, bool> restrictions) async {
+    try {
+      await _ch.invokeMethod('applyRestrictions', {'restrictions': restrictions});
+    } catch (_) {/* not device owner or unsupported: no-op */}
+  }
+
+  Future<String> reportSim() async {
+    try {
+      return (await _ch.invokeMethod<String>('readSim')) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  // Returns {lat, lng, accuracy} or null when unavailable.
+  Future<Map<String, double>?> readLocation() async {
+    try {
+      final r = await _ch.invokeMethod<Map>('readLocation');
+      if (r == null) return null;
+      final lat = (r['lat'] as num?)?.toDouble();
+      final lng = (r['lng'] as num?)?.toDouble();
+      if (lat == null || lng == null) return null;
+      return {'lat': lat, 'lng': lng, 'accuracy': (r['accuracy'] as num?)?.toDouble() ?? 0.0};
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Hands the SMS secret hash (sha256 hex of the raw secret) to native so the
+  // SMS receiver can verify inbound LOCKER:<cmd>:<ts>:<sig> commands offline.
+  Future<void> startSmsListener(String secretHashHex) async {
+    try {
+      await _ch.invokeMethod('startSmsListener', {'secretHash': secretHashHex});
+    } catch (_) {/* best effort */}
+  }
+
+  // True when the device should self-lock because the offline deadline has passed.
+  Future<bool> offlineLockCheck(int offlineLockAfterMillis) async {
+    try {
+      return (await _ch.invokeMethod<bool>('offlineLockCheck', {'offlineLockAfter': offlineLockAfterMillis})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }
