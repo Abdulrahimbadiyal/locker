@@ -22,6 +22,8 @@ class _AppRootState extends State<AppRoot> {
   Timer? _timer;
   bool _restoring = true;
   String _base = apiBase;
+  final Set<int> _shown = {};
+  DateTime? _lastRing;
 
   @override
   void initState() {
@@ -49,7 +51,13 @@ class _AppRootState extends State<AppRoot> {
     setState(() => _restoring = false);
     if (state.token != null) {
       if (state.locked) { try { await bridge.lock(state.lockMessage); } catch (_) {} }
-      await _syncState();
+      try {
+        final sms = await const FlutterSecureStorage().read(key: 'sms_secret');
+        if (sms != null && sms.isNotEmpty) await bridge.startSmsListener(sms);
+      } catch (_) {/* best effort */}
+      await _applyPendingSms();
+      final ok = await _syncState();
+      if (!ok) await _offlineCheck();
       _reportApps();
       _poll();
     }
@@ -89,9 +97,10 @@ class _AppRootState extends State<AppRoot> {
 
   // Reconcile the device with the server's desired lock state. Idempotent, so the
   // lock survives restarts and missed commands.
-  Future<void> _syncState() async {
+  // Returns true when the server was reached (offline returns false).
+  Future<bool> _syncState() async {
     final t = state.token;
-    if (t == null) return;
+    if (t == null) return false;
     try {
       final s = await api.getState(t);
       final desired = s['locked'] == true;
@@ -109,7 +118,66 @@ class _AppRootState extends State<AppRoot> {
         final blocked = (s['blockedPackages'] as List?)?.cast<String>() ?? const <String>[];
         await bridge.applyAppPolicy(blocked, s['cameraDisabled'] == true);
       } catch (_) {/* best effort */}
+      try {
+        final r = s['restrictions'];
+        if (r is Map) await bridge.applyRestrictions(Map<String, bool>.from(r));
+      } catch (_) {/* best effort */}
+      await _persistOfflineLockAfter(s['offlineLockAfter']);
+      await _handleNotifications(t, s);
+      if (s['alarm'] == true) await _ring();
+      return true;
     } catch (_) {/* offline: keep last state */}
+    return false;
+  }
+
+  Future<void> _persistOfflineLockAfter(dynamic v) async {
+    try {
+      await const FlutterSecureStorage().write(key: 'offline_lock_after', value: v is String ? v : '');
+    } catch (_) {/* best effort */}
+  }
+
+  // When the server is unreachable and the stored deadline has passed, lock locally.
+  Future<void> _offlineCheck() async {
+    if (state.locked) return;
+    try {
+      final v = await const FlutterSecureStorage().read(key: 'offline_lock_after');
+      if (v == null || v.isEmpty) return;
+      final when = DateTime.tryParse(v);
+      if (when == null) return;
+      if (await bridge.offlineLockCheck(when.millisecondsSinceEpoch)) {
+        state.setLocked(true);
+        try { await bridge.lock(state.lockMessage); } catch (_) {}
+        await _persistLocked();
+      }
+    } catch (_) {/* best effort */}
+  }
+
+  Future<void> _handleNotifications(String t, Map<String, dynamic> s) async {
+    final list = s['pendingNotifications'];
+    if (list is! List) return;
+    for (final n in list) {
+      if (n is! Map) continue;
+      final id = n['id'];
+      if (id is! int || _shown.contains(id)) continue;
+      await bridge.showNotification((n['title'] ?? '').toString(), (n['body'] ?? '').toString());
+      _shown.add(id);
+      try { await api.ackNotification(t, id); } catch (_) {/* retried next poll; _shown prevents a repeat */}
+    }
+  }
+
+  // At most one alarm per minute, so a state alarm and an ALARM command do not double up.
+  Future<void> _ring() async {
+    final now = DateTime.now();
+    if (_lastRing != null && now.difference(_lastRing!) < const Duration(seconds: 60)) return;
+    _lastRing = now;
+    await bridge.ringAlarm();
+  }
+
+  Future<void> _reportLocation(String t) async {
+    try {
+      final loc = await bridge.readLocation();
+      if (loc != null) await api.reportLocation(t, loc['lat']!, loc['lng']!, loc['accuracy']!);
+    } catch (_) {/* best effort */}
   }
 
   Future<void> _poll() async {
@@ -122,12 +190,22 @@ class _AppRootState extends State<AppRoot> {
         final detail = state.applyCommand(c);
         if (c.type == 'LOCK') { await bridge.lock(state.lockMessage); }
         if (c.type == 'UNLOCK') { await bridge.unlock(); }
+        if (c.type == 'REMIND') {
+          await bridge.showNotification(
+              (c.payload['title'] ?? 'Payment reminder').toString(), (c.payload['body'] ?? '').toString());
+        }
+        if (c.type == 'ALARM') { await _ring(); }
         await api.ack(t, c.id, ok: true, detail: detail);
         await _persistLocked();
       }
-      await _syncState();
-      await api.reportStatus(t, locked: state.locked, deviceOwner: await bridge.isDeviceOwner());
-    } catch (_) {/* offline: keep last state */}
+      final ok = await _syncState();
+      if (!ok) await _offlineCheck();
+      await api.reportStatus(t,
+          locked: state.locked, deviceOwner: await bridge.isDeviceOwner(), sim: await bridge.reportSim());
+      await _reportLocation(t);
+    } catch (_) {
+      await _offlineCheck();
+    }
   }
 
   @override

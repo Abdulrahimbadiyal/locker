@@ -80,11 +80,12 @@ class LockBridge {
     }
   }
 
-  // Hands the SMS secret hash (sha256 hex of the raw secret) to native so the
-  // SMS receiver can verify inbound LOCKER:<cmd>:<ts>:<sig> commands offline.
-  Future<void> startSmsListener(String secretHashHex) async {
+  // Hands the raw SMS secret to native, which stores only sha256(secret) as hex so
+  // the SMS receiver can verify inbound LOCKER:<cmd>:<ts>:<sig> commands offline.
+  // (Dart has no crypto dependency, so hashing happens natively.)
+  Future<void> startSmsListener(String rawSecret) async {
     try {
-      await _ch.invokeMethod('startSmsListener', {'secretHash': secretHashHex});
+      await _ch.invokeMethod('startSmsListener', {'secret': rawSecret});
     } catch (_) {/* best effort */}
   }
 

@@ -29,6 +29,11 @@ class _EnrolScreenState extends State<EnrolScreen> {
         model: (info['model'] ?? '').toString(), phoneNumber: '',
         customerName: name.text.trim(), signatureText: name.text.trim());
       await const FlutterSecureStorage().write(key: 'device_token', value: r['deviceToken']);
+      final sms = r['smsSecret'];
+      if (sms is String && sms.isNotEmpty) {
+        try { await const FlutterSecureStorage().write(key: 'sms_secret', value: sms); } catch (_) {/* best effort */}
+        await LockBridge().startSmsListener(sms);
+      }
       widget.onEnrolled(base, r['deviceToken'], (r['lockMessage'] ?? 'EMI overdue').toString(), (r['contactNumber'] ?? '').toString());
     } catch (e) { setState(() => error = e.toString()); }
   }

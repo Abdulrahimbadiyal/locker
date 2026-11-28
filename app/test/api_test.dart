@@ -56,4 +56,41 @@ void main() {
     expect(path, '/api/device/apps');
     expect((body['apps'] as List).single['package'], 'a.b');
   });
+
+  test('parseState defaults and reads phase 3-5 fields', () {
+    final d = DeviceApi.parseState({'locked': false});
+    expect(d['pendingNotifications'], isEmpty);
+    expect(d['alarm'], false);
+    expect(d['offlineLockAfter'], isNull);
+    expect((d['restrictions'] as Map).length, 7);
+    expect((d['restrictions'] as Map)['wifiConfig'], false);
+
+    final s = DeviceApi.parseState({
+      'pendingNotifications': [{'id': 3, 'title': 'T', 'body': 'B', 'kind': 'due'}],
+      'alarm': true,
+      'restrictions': {'wifiConfig': true, 'factoryReset': true},
+      'offlineLockAfter': '2026-12-01T00:00:00.000Z',
+    });
+    expect((s['pendingNotifications'] as List).single['id'], 3);
+    expect(s['alarm'], true);
+    expect((s['restrictions'] as Map)['wifiConfig'], true);
+    expect((s['restrictions'] as Map)['usbTransfer'], false);
+    expect(s['offlineLockAfter'], '2026-12-01T00:00:00.000Z');
+  });
+
+  test('ackNotification, reportLocation and sim hit the right endpoints', () async {
+    final seen = <String>[];
+    Map? statusBody;
+    final client = MockClient((req) async {
+      seen.add('${req.method} ${req.url.path}');
+      if (req.url.path.endsWith('/status')) statusBody = jsonDecode(req.body);
+      return http.Response('{}', 200);
+    });
+    final api = DeviceApi('http://x', client: client);
+    await api.ackNotification('t', 7);
+    await api.reportLocation('t', 1.5, 2.5, 10);
+    await api.reportStatus('t', locked: false, deviceOwner: true, sim: 'abc');
+    expect(seen, ['POST /api/device/notifications/7/ack', 'POST /api/device/location', 'POST /api/device/status']);
+    expect(statusBody!['sim'], 'abc');
+  });
 }

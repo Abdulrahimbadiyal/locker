@@ -30,6 +30,17 @@ class AppState extends ChangeNotifier {
         locked = false;
         notifyListeners();
         return 'unlocked';
+      case 'SET_MESSAGE':
+        final m = c.payload['lockMessage'];
+        final n = c.payload['contactNumber'];
+        if (m is String && m.isNotEmpty) lockMessage = m;
+        if (n is String) contact = n;
+        notifyListeners();
+        return 'message set';
+      case 'REMIND':
+        return 'reminded';
+      case 'ALARM':
+        return 'alarm';
       default:
         return 'pong';
     }
