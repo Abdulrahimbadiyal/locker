@@ -71,6 +71,11 @@ export default function Dashboard({ admin, onLogout }) {
                   <td>{d.online ? 'online' : 'offline'}</td>
                   <td>
                     {d.locked ? 'LOCKED' : 'unlocked'}
+                    {(d.blockedCount > 0 || d.cameraDisabled) && (
+                      <div style={{ fontSize: 12, color: '#555' }}>
+                        {[d.blockedCount > 0 ? `${d.blockedCount} blocked` : '', d.cameraDisabled ? 'Cam off' : ''].filter(Boolean).join(', ')}
+                      </div>
+                    )}
                   </td>
                   <td>{d.nextDue || '-'}</td>
                   <td>{d.balance ? paiseToRupees(d.balance) : 0}</td>
@@ -78,6 +83,7 @@ export default function Dashboard({ admin, onLogout }) {
                     <button onClick={act(api.lock, d.id)}>Lock</button>
                     <button onClick={act(api.unlock, d.id)}>Unlock</button>
                     <button onClick={() => setOpen(open === d.id ? null : d.id)}>Instalments</button>
+                    <button onClick={() => setAppsFor(d.id)}>Apps</button>
                   </td>
                 </tr>
                 {open === d.id && (
