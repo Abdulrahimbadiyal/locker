@@ -2,6 +2,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { signAdmin, requireAdmin } from './auth.js';
 import { adminRouter } from './routes/admin.js';
@@ -32,6 +33,35 @@ export function createApp(db) {
   app.use('/api/payments', paymentsRouter(db));
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+  // Client APK downloads (admin is the web console at /admin — no admin APK).
+  const downloadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'downloads');
+  app.get('/downloads', (req, res) => {
+    let files = [];
+    try { files = fs.readdirSync(downloadsDir).filter(f => !f.startsWith('.')); } catch { /* none */ }
+    const esc = (x) => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const rows = files.length
+      ? files.map(f => `<li><a class="btn" href="/downloads/${encodeURIComponent(f)}">${esc(f)}</a></li>`).join('')
+      : '<li class="muted">No files uploaded yet.</li>';
+    res.set('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Locker downloads</title><style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#0b0f14;color:#f4f7fa;max-width:720px;margin:0 auto;padding:24px}h1{font-size:24px}a{color:#2f80ed}.muted{color:#9aa7b5}.card{background:#141b24;border:1px solid #263241;border-radius:14px;padding:18px;margin:16px 0}ul{list-style:none;padding:0}.btn{display:inline-block;background:#2f80ed;color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600;margin:6px 0}ol{padding-left:20px}</style></head><body><h1>Locker</h1><div class="card"><h2>Client app (Android)</h2><ul>${rows}</ul><ol><li><b>If an older Locker app is already on the phone, remove it first</b> (a different build cannot install over it — Android shows &ldquo;App not installed&rdquo;): Settings &rarr; Security &rarr; Device admin apps &rarr; turn off Locker, then uninstall it.</li><li>Open this page on the Android phone in Chrome and tap <b>lock-app.apk</b>.</li><li>When asked, allow Chrome to install unknown apps, then tap Install. If Play Protect warns, tap &ldquo;More details &rarr; Install anyway&rdquo;.</li><li>Open Locker. The Server URL is pre-filled (https://applock.orbit-group.online); enroll with the code from the admin console.</li></ol></div><div class="card"><h2>Admin</h2><p>The admin runs in the browser at <a href="/admin">/admin</a> (add it to your home screen). There is no admin APK.</p></div></body></html>`);
+  });
+  // Direct, force-download link: /download/<filename>
+  app.get('/download/:file', (req, res) => {
+    const name = path.basename(req.params.file);
+    const full = path.join(downloadsDir, name);
+    if (!name || name.startsWith('.') || !fs.existsSync(full)) return res.status(404).send('not found');
+    res.download(full, name);
+  });
+  // APKs: correct MIME, save-as-file, and no caching so a replaced build is always fetched fresh.
+  app.use('/downloads', express.static(downloadsDir, {
+    setHeaders(res, file) {
+      if (file.endsWith('.apk')) {
+        res.set('Content-Type', 'application/vnd.android.package-archive');
+        res.set('Content-Disposition', `attachment; filename="${path.basename(file)}"`);
+        res.set('Cache-Control', 'no-cache');
+      }
+    },
+  }));
   const __dir = path.dirname(fileURLToPath(import.meta.url));
   const spa = path.join(__dir, '..', 'public', 'admin');
   app.use('/admin', express.static(spa));
