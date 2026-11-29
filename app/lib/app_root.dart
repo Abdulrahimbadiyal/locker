@@ -200,12 +200,19 @@ class _AppRootState extends State<AppRoot> {
       }
       final ok = await _syncState();
       if (!ok) await _offlineCheck();
+    } catch (_) {
+      // Could not reach the server for commands/state: this is a genuine
+      // offline condition, so run the offline self-lock check.
+      await _offlineCheck();
+    }
+    // Status + location are best effort and must NOT drive the offline
+    // self-lock: a /status 5xx on an otherwise-online device must never
+    // trigger _offlineCheck and lock the phone.
+    try {
       await api.reportStatus(t,
           locked: state.locked, deviceOwner: await bridge.isDeviceOwner(), sim: await bridge.reportSim());
       await _reportLocation(t);
-    } catch (_) {
-      await _offlineCheck();
-    }
+    } catch (_) {/* best effort */}
   }
 
   @override
