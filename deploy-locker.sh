@@ -8,6 +8,9 @@
 # the super-admin password written to the server's .env. It is sent over the
 # SSH session's stdin, never on a command line, and is not kept in this repo.
 #   SSH_TARGET=... ADMIN_PASSWORD='...' ./deploy-locker.sh
+# To also create an extra super admin on any deploy, set NEW_ADMIN_USER and
+# NEW_ADMIN_PASS (sent over the SSH session's stdin, not kept in this repo):
+#   SSH_TARGET=... NEW_ADMIN_USER=admin NEW_ADMIN_PASS='...' ./deploy-locker.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -21,13 +24,13 @@ STAGE=$(mktemp -d)
 mkdir -p "$STAGE/server"
 cp -R server/src "$STAGE/server/src"
 cp -R server/public "$STAGE/server/public"
-cp server/package.json server/package-lock.json server/seed-users.mjs "$STAGE/server/" 2>/dev/null || true
+cp server/package.json server/package-lock.json server/seed-users.mjs server/create-admin.mjs "$STAGE/server/" 2>/dev/null || true
 tar -C "$STAGE" -czf "$STAGE.tgz" .
 scp "$STAGE.tgz" "$SSH_TARGET:/tmp/locker.tgz"
 rm -rf "$STAGE" "$STAGE.tgz"
 
 echo "==> Installing on $SSH_TARGET (domain=$DOMAIN port=$PORT)"
-{ printf 'ADMIN_PASSWORD=%q\n' "${ADMIN_PASSWORD:-}"; cat <<'REMOTE'
+{ printf 'ADMIN_PASSWORD=%q\nNEW_ADMIN_USER=%q\nNEW_ADMIN_PASS=%q\n' "${ADMIN_PASSWORD:-}" "${NEW_ADMIN_USER:-}" "${NEW_ADMIN_PASS:-}"; cat <<'REMOTE'
 set -euo pipefail
 
 # Node 24+ (node:sqlite). Install from NodeSource if the current major < 24.
@@ -68,6 +71,14 @@ fi
 
 # Seed both super admins (idempotent).
 sudo bash -c 'set -a; . /opt/locker/server/.env; set +a; node /opt/locker/server/seed-users.mjs'
+
+# Optionally create one more super admin (username and password passed at deploy
+# time, never stored in the repo).
+if [ -n "$NEW_ADMIN_USER" ] && [ -n "$NEW_ADMIN_PASS" ]; then
+  sudo NEW_ADMIN_USER="$NEW_ADMIN_USER" NEW_ADMIN_PASS="$NEW_ADMIN_PASS" \
+    bash -c 'set -a; . /opt/locker/server/.env; set +a; node /opt/locker/server/create-admin.mjs'
+fi
+
 sudo chown -R locker:locker /opt/locker
 
 # systemd service
