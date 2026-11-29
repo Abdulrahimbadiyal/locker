@@ -55,6 +55,11 @@ class MainActivity : FlutterActivity() {
           controller.storeSmsSecret(call.argument<String>("secret") ?: "")
           result.success(true)
         }
+        "startBackgroundService" -> {
+          LockerForegroundService.storeSessionAndStart(
+            this, call.argument<String>("base") ?: "", call.argument<String>("token") ?: "")
+          result.success(true)
+        }
         "offlineLockCheck" -> {
           val after = (call.argument<Number>("offlineLockAfter") ?: 0).toLong()
           result.success(controller.offlineLockCheck(after))

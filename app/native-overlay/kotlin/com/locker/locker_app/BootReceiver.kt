@@ -6,8 +6,12 @@ import android.content.Intent
 
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
-    launch?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (launch != null) context.startActivity(launch)
+    // Keep the background reconcile alive across reboot (session is in app-private prefs).
+    try { LockerForegroundService.start(context) } catch (t: Throwable) {}
+    try {
+      val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+      launch?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (launch != null) context.startActivity(launch)
+    } catch (t: Throwable) { /* background activity start may be blocked */ }
   }
 }

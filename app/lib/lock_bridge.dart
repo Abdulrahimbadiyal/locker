@@ -89,6 +89,14 @@ class LockBridge {
     } catch (_) {/* best effort */}
   }
 
+  // Mirror the session (base + token) to native and start the foreground service, so
+  // the lock/location reconcile keeps running when this app is backgrounded or killed.
+  Future<void> startBackgroundService(String base, String token) async {
+    try {
+      await _ch.invokeMethod('startBackgroundService', {'base': base, 'token': token});
+    } catch (_) {/* best effort */}
+  }
+
   // True when the device should self-lock because the offline deadline has passed.
   Future<bool> offlineLockCheck(int offlineLockAfterMillis) async {
     try {

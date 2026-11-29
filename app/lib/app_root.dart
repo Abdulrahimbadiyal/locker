@@ -55,6 +55,7 @@ class _AppRootState extends State<AppRoot> {
         final sms = await const FlutterSecureStorage().read(key: 'sms_secret');
         if (sms != null && sms.isNotEmpty) await bridge.startSmsListener(sms);
       } catch (_) {/* best effort */}
+      try { await bridge.startBackgroundService(_base, state.token!); } catch (_) {/* best effort */}
       await _applyPendingSms();
       final ok = await _syncState();
       if (!ok) await _offlineCheck();
@@ -225,6 +226,7 @@ class _AppRootState extends State<AppRoot> {
       try { await const FlutterSecureStorage().write(key: 'server_url', value: base); } catch (_) {/* best effort */}
       setState(() { _base = base; api = DeviceApi(base); });
       state.setSession(t, message: msg, contactNumber: contact);
+      try { await bridge.startBackgroundService(base, t); } catch (_) {/* best effort */}
       _reportApps();
       _poll();
     });
