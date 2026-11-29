@@ -65,7 +65,13 @@ class LockerForegroundService : Service() {
   override fun onCreate() {
     super.onCreate()
     try { controller = LockController(this) } catch (t: Throwable) {}
-    startForegroundNotification()
+    if (!startForegroundNotification()) {
+      // Could not enter the foreground inside the OS watchdog window. Exit cleanly
+      // rather than let START_STICKY restart us into a crash loop (the OS kills a
+      // service that misses startForeground even when we swallow the exception).
+      try { stopSelf() } catch (t: Throwable) {}
+      return
+    }
     if (!started) {
       started = true
       val w = HandlerThread("locker-fgs")
@@ -85,8 +91,10 @@ class LockerForegroundService : Service() {
     super.onDestroy()
   }
 
-  private fun startForegroundNotification() {
-    try {
+  // Returns true only when startForeground succeeded inside the OS watchdog window.
+  @Suppress("DEPRECATION")
+  private fun startForegroundNotification(): Boolean {
+    return try {
       if (Build.VERSION.SDK_INT >= 26) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val ch = NotificationChannel(CHANNEL_ID, "Device management", NotificationManager.IMPORTANCE_LOW)
@@ -105,7 +113,8 @@ class LockerForegroundService : Service() {
       } else {
         startForeground(NOTIF_ID, n)
       }
-    } catch (t: Throwable) { /* notification unavailable: keep ticking */ }
+      true
+    } catch (t: Throwable) { false }
   }
 
   private fun prefs() = getSharedPreferences(SmsReceiver.PREFS, Context.MODE_PRIVATE)

@@ -50,8 +50,13 @@ The service needs base + token where Kotlin can read them. Dart stores them in f
 - Network only off the main thread.
 - CI (the android workflow) is the only compile gate.
 
+## Known limitation: Android 12+ background activity launch
+
+On Android 12+ a background `startActivity` from the service tick may be blocked by the background-activity-launch (BAL) rules; being Device Owner does not reliably exempt it. When that happens the kiosk pin (which needs the Activity to call `startLockTask`) does not assert from the background. The service still calls `lockNowFallback()` (`dpm.lockNow()`), so the phone locks to the keyguard within the tick interval, and the kiosk pin asserts as soon as the app is next in the foreground (the launch intent carries `EXTRA_CMD=LOCK`, which `MainActivity.onNewIntent` forwards to `handleSmsIntent`). So background lock on 12+ degrades to an immediate keyguard lock, not a silent failure. True background pinning there needs FCM (to legitimately wake the app) or a device-level kiosk profile.
+
 ## Deferred
 
-- FCM push for sub-second latency.
+- FCM push for sub-second latency and reliable background pin on Android 12+.
 - Background offline-deadline self-lock in the service (stays Dart/SMS in this phase).
+- Stop the service and clear the stored session on unenrol.
 - On-device verification (real Device Owner phone).
