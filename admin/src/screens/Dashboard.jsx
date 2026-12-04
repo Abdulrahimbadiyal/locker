@@ -98,6 +98,7 @@ export default function Dashboard({ admin, onLogout }) {
           {can(role, 'set_automation') && <button onClick={() => setTab('automation')}>Automation</button>}
           {can(role, 'manage_admins') && <button onClick={() => setTab('staff')}>Staff</button>}
           {can(role, 'view_reports') && <button onClick={() => setTab('reports')}>Reports</button>}
+          <a href="/admin/control.html"><button type="button">Live control</button></a>
           <button onClick={onLogout}>Logout</button>
         </nav>
       </header>

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Deploys the locker (new-app) server + built admin + client APK to EC2 into
 # /opt/locker, installs Node 24 if needed, seeds the two super admins, runs it
-# under systemd, points the applock.orbit-group.online nginx vhost at it, and
-# stops the old applocker service.
+# under systemd on $PORT, and serves it at https://$DOMAIN through its own nginx
+# vhost (created if missing, using the platform wildcard cert). It runs beside
+# the old applocker (applock.orbit-group.online), which it leaves alone unless
+# STOP_OLD_APPLOCKER=1.
 #   SSH_TARGET=ubuntu@3.25.107.155 ./deploy-locker.sh
 # First install only (no /opt/locker/server/.env yet): also set ADMIN_PASSWORD,
 # the super-admin password written to the server's .env. It is sent over the
@@ -15,8 +17,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 : "${SSH_TARGET:?set SSH_TARGET=user@host}"
-DOMAIN="${DOMAIN:-applock.orbit-group.online}"
-PORT="${PORT:-4010}"
+DOMAIN="${DOMAIN:-locker.orbit-group.online}"
+PORT="${PORT:-4030}"
+STOP_OLD_APPLOCKER="${STOP_OLD_APPLOCKER:-0}"
 SSH="ssh -o StrictHostKeyChecking=accept-new $SSH_TARGET"
 
 echo "==> Packaging"
@@ -24,8 +27,13 @@ STAGE=$(mktemp -d)
 mkdir -p "$STAGE/server"
 cp -R server/src "$STAGE/server/src"
 cp -R server/public "$STAGE/server/public"
+# lock-app.apk is the arm64-only build compiled for applock.orbit-group.online
+# (the old server). This site serves its own universal build as locker.apk, so
+# don't publish the other one here.
+rm -f "$STAGE/server/public/downloads/lock-app.apk"
 cp server/package.json server/package-lock.json server/seed-users.mjs server/create-admin.mjs "$STAGE/server/" 2>/dev/null || true
-tar -C "$STAGE" -czf "$STAGE.tgz" .
+# COPYFILE_DISABLE / --no-xattrs: keep macOS metadata (._* files, xattrs) out of the archive.
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$STAGE" -czf "$STAGE.tgz" .
 scp "$STAGE.tgz" "$SSH_TARGET:/tmp/locker.tgz"
 rm -rf "$STAGE" "$STAGE.tgz"
 
@@ -68,6 +76,8 @@ TERMS_VERSION=2026-11-28
 ENV
   sudo chmod 600 .env
 fi
+# Keep .env's PORT in step with this deploy (it may predate a port change).
+sudo sed -i "s/^PORT=.*/PORT=$PORT/" .env
 
 # Seed both super admins (idempotent).
 sudo bash -c 'set -a; . /opt/locker/server/.env; set +a; node /opt/locker/server/seed-users.mjs'
@@ -106,16 +116,45 @@ sudo systemctl restart locker
 sleep 2
 curl -fsS "http://127.0.0.1:$PORT/api/health" && echo " <- locker up"
 
-# Point the existing applock vhost at the new server, then stop the old one.
-SITE=$(ls /etc/nginx/sites-enabled/ | grep -i "$DOMAIN" | head -1 || true)
-if [ -n "$SITE" ]; then
-  sudo sed -i "s|proxy_pass http://127.0.0.1:[0-9]*|proxy_pass http://127.0.0.1:$PORT|g" "/etc/nginx/sites-enabled/$SITE"
-  sudo nginx -t && sudo systemctl reload nginx && echo "nginx -> :$PORT"
+# nginx vhost for $DOMAIN: create it if missing, else repoint its proxy_pass.
+SITE="/etc/nginx/sites-available/$DOMAIN"
+if [ ! -f "$SITE" ]; then
+  sudo tee "$SITE" >/dev/null <<NGINX
+# Locker (EMI device management) — deployed by deploy-locker.sh.
+# Uses the platform wildcard certificate (snippets/orbit-ssl.conf).
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name $DOMAIN;
+    include snippets/orbit-ssl.conf;
+    client_max_body_size 200m;
+
+    location / {
+        proxy_pass http://127.0.0.1:$PORT;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-Host \$host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_read_timeout 60s;
+    }
+}
+NGINX
+  sudo ln -sf "$SITE" "/etc/nginx/sites-enabled/$DOMAIN"
+  echo "created nginx vhost $DOMAIN"
+else
+  sudo sed -i "s|proxy_pass http://127.0.0.1:[0-9]*|proxy_pass http://127.0.0.1:$PORT|g" "$SITE"
 fi
-sudo systemctl stop applocker 2>/dev/null || true
-sudo systemctl disable applocker 2>/dev/null || true
-echo "old applocker stopped"
+sudo nginx -t && sudo systemctl reload nginx && echo "nginx $DOMAIN -> :$PORT"
+
+if [ "$STOP_OLD_APPLOCKER" = "1" ]; then
+  sudo systemctl stop applocker 2>/dev/null || true
+  sudo systemctl disable applocker 2>/dev/null || true
+  echo "old applocker stopped"
+fi
 rm -rf "$TMP" /tmp/locker.tgz
 REMOTE
-} | $SSH "DOMAIN=$DOMAIN PORT=$PORT bash -s"
+} | $SSH "DOMAIN=$DOMAIN PORT=$PORT STOP_OLD_APPLOCKER=$STOP_OLD_APPLOCKER bash -s"
 echo "==> Done: https://$DOMAIN/admin  ·  https://$DOMAIN/downloads"

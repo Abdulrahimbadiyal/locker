@@ -28,7 +28,10 @@ class MainActivity : FlutterActivity() {
     ch.setMethodCallHandler { call, result ->
       when (call.method) {
         "isDeviceOwner" -> result.success(controller.isDeviceOwner())
-        "deviceInfo" -> result.success(mapOf("model" to controller.deviceModel(), "imei" to ""))
+        "deviceInfo" -> result.success(mapOf("model" to controller.deviceModel(), "imei" to controller.readImei()))
+        "isAdminActive" -> result.success(controller.isAdminActive())
+        "requestDeviceAdmin" -> { controller.protectUninstall(); controller.requestDeviceAdmin(this); result.success(null) }
+        "release" -> { locked = false; controller.release(this); result.success(null) }
         "lock" -> { locked = true; controller.applyLockPolicies(this); result.success(null) }
         "unlock" -> { locked = false; controller.stopLock(this); result.success(null) }
         "dial" -> { controller.dial(call.argument<String>("number") ?: "112"); result.success(null) }

@@ -35,8 +35,24 @@ On a factory-reset phone with no accounts, with the APK installed:
 `adb shell dpm set-device-owner com.locker.locker_app/com.locker.locker_app.LockerAdminReceiver`
 Without Device Owner the lock still shows but is dismissible (fine for a demo).
 
+## Setting up a customer phone
+1. Install the APK and open Locker.
+2. Step 1: enter the activation code from the admin console (Enrol tab, or the
+   code shown on the Locker Control page). The server URL is built in; "Advanced:
+   change server" is only for test builds.
+3. Step 2: the customer reads the loan (price, instalments, overdue) and the
+   list of controls, types their name and ticks the acknowledgement.
+4. Acknowledge & activate. The phone is now under the retailer's control.
+
 ## Compliance
-Activation records the customer's consent. Emergency calls are never blocked.
+No device token is issued without a named acknowledgement, so nothing can be
+controlled before the customer agrees. The record (name, time, terms version,
+controls, the loan as it stood) is kept with the device: `GET
+/api/admin/devices/:id/consent`, and the customer can read it in the app under
+"View my agreement". Emergency calls are never blocked.
+
+## Checking every control
+Open `/admin/control.html`. See [TEST_CASES.md](TEST_CASES.md).
 
 ## Emergency calling
 Under full Device-Owner lock-task, emergency dialing must be verified on a real

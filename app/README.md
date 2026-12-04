@@ -14,18 +14,19 @@ Requirements: Flutter (stable) and JDK 17+ (on this Mac, Homebrew `openjdk@21`).
 cd app
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 flutter clean
-flutter build apk --release --target-platform android-arm64 \
-  --dart-define=API_BASE=https://applock.orbit-group.online
+flutter build apk --release \
+  --dart-define=API_BASE=https://locker.orbit-group.online
 ```
 
-Output: `build/app/outputs/flutter-apk/app-release.apk` (~20 MB, arm64 only).
-arm64 covers practically every Android phone since ~2017. Size by target:
+Output: `build/app/outputs/flutter-apk/app-release.apk` (~53 MB, universal: installs on every Android phone).
+Do not limit `--target-platform` for the published APK: an arm64-only build
+fails to install or crashes on 32-bit phones. Size by target:
 
 | `--target-platform`            | Size    | Runs on                          |
 |--------------------------------|---------|----------------------------------|
-| `android-arm64` (default here) | ~20 MB  | 64-bit ARM phones                |
+| `android-arm64`                | ~20 MB  | 64-bit ARM phones                |
 | `android-arm,android-arm64`    | ~35 MB  | + old 32-bit ARM phones          |
-| (omitted)                      | ~53 MB  | + x86_64 emulators               |
+| (omitted, default here)        | ~53 MB  | + x86_64 emulators               |
 
 Check the URL made it in:
 
@@ -39,14 +40,14 @@ emulator default URL.
 ## Publish it
 
 The server serves `server/public/downloads/` at
-https://applock.orbit-group.online/downloads (APKs are git-ignored).
+https://locker.orbit-group.online/downloads (APKs are git-ignored).
 
 ```bash
-cp app/build/app/outputs/flutter-apk/app-release.apk server/public/downloads/lock-app.apk
+cp app/build/app/outputs/flutter-apk/app-release.apk server/public/downloads/locker.apk
 SSH_TARGET=ubuntu@3.25.107.155 ./deploy-locker.sh
 ```
 
-Run both from the repo root. Download link: https://applock.orbit-group.online/downloads/lock-app.apk
+Run both from the repo root. Download link: https://locker.orbit-group.online/downloads/locker.apk
 
 ## Signing — read before installing on phones
 

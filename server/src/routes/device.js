@@ -6,6 +6,7 @@ import { getRestrictions } from '../services/restrictions.js';
 import { evaluateDevice, offlineLockAfter } from '../services/automation.js';
 import { storeLocation } from '../services/location.js';
 import { render } from '../services/notifications.js';
+import { CONTROLS, termsVersion, loanSummary, getAcknowledgement } from '../services/loan.js';
 
 export function deviceRouter(db) {
   const r = express.Router();
@@ -22,9 +23,29 @@ export function deviceRouter(db) {
     catch (e) { console.error('offlineLockAfter failed for device', deviceId, e); return null; }
   };
 
+  // What the customer is about to acknowledge: the loan and every control it grants.
+  // Keyed by the activation code (POST so the code stays out of URLs and logs).
+  const safeLoan = (deviceId) => {
+    try { return loanSummary(db, deviceId); }
+    catch (e) { console.error('loanSummary failed for device', deviceId, e); return null; }
+  };
+
+  r.post('/enrol-preview', (req, res) => {
+    const key = db.prepare('SELECT * FROM license_keys WHERE key=?').get(req.body?.licenseKey);
+    if (!key) return res.status(400).json({ error: 'unknown key' });
+    if (key.status === 'activated') return res.status(400).json({ error: 'key already used' });
+    const retailer = db.prepare('SELECT name, phone FROM retailers WHERE id=?').get(key.retailer_id);
+    const dev = key.device_id ? db.prepare('SELECT * FROM devices WHERE id=?').get(key.device_id) : null;
+    res.json({ retailer: retailer?.name || '', contactNumber: dev?.contact_number || retailer?.phone || '',
+      model: dev?.model || '', loan: dev ? loanSummary(db, dev.id) : null,
+      termsVersion: termsVersion(), controls: CONTROLS });
+  });
+
   r.post('/enrol', (req, res) => {
     const { licenseKey, imei, model, phoneNumber, consent } = req.body || {};
     if (!consent || consent.agreed !== true) return res.status(400).json({ error: 'consent required' });
+    const customerName = typeof consent.customerName === 'string' ? consent.customerName.trim() : '';
+    if (!customerName) return res.status(400).json({ error: 'customer name required for acknowledgement' });
     const key = db.prepare('SELECT * FROM license_keys WHERE key=?').get(licenseKey);
     if (!key) return res.status(400).json({ error: 'unknown key' });
     if (key.status === 'activated') return res.status(400).json({ error: 'key already used' });
@@ -32,6 +53,12 @@ export function deviceRouter(db) {
     if (key.device_id) device = db.prepare('SELECT * FROM devices WHERE id=? AND device_token_hash IS NULL').get(key.device_id);
     if (!device && !key.device_id) {
       device = db.prepare('SELECT * FROM devices WHERE retailer_id=? AND device_token_hash IS NULL ORDER BY id').get(key.retailer_id);
+    }
+    // IMEI binding: a code issued for one handset cannot activate a different one.
+    const sentImei = typeof imei === 'string' ? imei.trim() : '';
+    if (device && /^[0-9]{15}$/.test(device.imei || '') && /^[0-9]{15}$/.test(sentImei) && sentImei !== device.imei) {
+      logEvent(db, { deviceId: device.id, actor: 'device', kind: 'imei_mismatch', detail: { reported: sentImei } });
+      return res.status(403).json({ error: 'this activation code belongs to a different phone (IMEI mismatch)' });
     }
     if (!device) {
       const info = db.prepare("INSERT INTO devices(retailer_id,imei,model,phone_number,status) VALUES(?,?,?,?,'unlocked')")
@@ -41,15 +68,19 @@ export function deviceRouter(db) {
     const { raw, hash } = newDeviceToken();
     const sms = newSmsSecret();
     db.transaction(() => {
-      db.prepare('UPDATE devices SET imei=?,model=?,phone_number=?,device_token_hash=?,enrolled_at=?,sms_secret_hash=? WHERE id=?')
-        .run(imei || device.imei, model || device.model, phoneNumber || device.phone_number, hash, new Date().toISOString(), sms.hash, device.id);
+      // The IMEI the retailer recorded stays the reference; what the phone reports is kept beside it.
+      db.prepare('UPDATE devices SET imei=?,reported_imei=?,model=?,phone_number=?,device_token_hash=?,enrolled_at=?,sms_secret_hash=?,released_at=NULL WHERE id=?')
+        .run(device.imei || sentImei || null, sentImei || null, model || device.model, phoneNumber || device.phone_number, hash, new Date().toISOString(), sms.hash, device.id);
       db.prepare('UPDATE license_keys SET status=?, device_id=? WHERE id=?').run('activated', device.id, key.id);
-      db.prepare('INSERT INTO consents(device_id,customer_name,agreed,signature_text,agreed_at,terms_version) VALUES(?,?,?,?,?,?)')
-        .run(device.id, consent.customerName || null, 1, consent.signatureText || null, new Date().toISOString(), process.env.TERMS_VERSION || '2026-11-28');
+      db.prepare('INSERT INTO consents(device_id,customer_name,agreed,signature_text,agreed_at,terms_version,ack_json) VALUES(?,?,?,?,?,?,?)')
+        .run(device.id, customerName, 1, consent.signatureText || customerName, new Date().toISOString(), termsVersion(),
+          JSON.stringify({ controls: CONTROLS.map(c => c.key), loan: loanSummary(db, device.id) }));
     })();
     logEvent(db, { deviceId: device.id, actor: 'device', kind: 'activated' });
+    logEvent(db, { deviceId: device.id, actor: 'device', kind: 'loan_acknowledged', detail: { customerName, termsVersion: termsVersion() } });
     const fresh = db.prepare('SELECT * FROM devices WHERE id=?').get(device.id);
-    res.json({ deviceId: device.id, deviceToken: raw, lockMessage: fresh.lock_message, contactNumber: fresh.contact_number, smsSecret: sms.raw });
+    res.json({ deviceId: device.id, deviceToken: raw, lockMessage: fresh.lock_message, contactNumber: fresh.contact_number, smsSecret: sms.raw,
+      acknowledgement: getAcknowledgement(db, device.id) });
   });
 
   r.use(requireDevice(db));
@@ -62,6 +93,12 @@ export function deviceRouter(db) {
   r.post('/commands/:id/ack', (req, res) => {
     const changed = ack(db, Number(req.params.id), req.device.id, { ok: !!req.body?.ok, detail: req.body?.detail || '' });
     if (!changed) return res.status(404).json({ error: 'no such command' });
+    // The phone confirmed it has released itself: its token stops working from here on.
+    const c = db.prepare('SELECT type FROM commands WHERE id=?').get(Number(req.params.id));
+    if (c?.type === 'RELEASE') {
+      db.prepare('UPDATE devices SET device_token_hash=NULL, sms_secret_hash=NULL, device_owner=0 WHERE id=?').run(req.device.id);
+      logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'released_confirmed' });
+    }
     res.json({ ok: true });
   });
 
@@ -84,7 +121,16 @@ export function deviceRouter(db) {
     const alarm = !!db.prepare("SELECT 1 FROM commands WHERE device_id=? AND type='ALARM' AND status IN ('pending','sent') AND created_at > ?").get(d.id, new Date(Date.now() - 600000).toISOString());
     res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number,
       blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled, pendingNotifications, alarm,
-      restrictions: getRestrictions(db, d.id), offlineLockAfter: safeOfflineLockAfter(d.id) });
+      restrictions: getRestrictions(db, d.id), offlineLockAfter: safeOfflineLockAfter(d.id),
+      loan: safeLoan(d.id) });
+  });
+
+  // The customer's own copy of what they acknowledged, with the live loan figures.
+  r.get('/agreement', (req, res) => {
+    const plan = db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(req.device.id);
+    res.json({ acknowledgement: getAcknowledgement(db, req.device.id), loan: safeLoan(req.device.id), controls: CONTROLS,
+      instalments: plan ? db.prepare('SELECT seq,due_date,amount,paid_at FROM instalments WHERE plan_id=? ORDER BY seq').all(plan.id)
+        .map(i => ({ seq: i.seq, dueDate: i.due_date, amount: i.amount, paid: !!i.paid_at })) : [] });
   });
 
   r.post('/apps', (req, res) => {
@@ -106,7 +152,7 @@ export function deviceRouter(db) {
   });
 
   r.post('/status', (req, res) => {
-    const { locked, deviceOwner, appVersion, sim } = req.body || {};
+    const { locked, deviceOwner, appVersion, sim, applied, adminActive } = req.body || {};
     const now = new Date().toISOString();
     if (typeof sim === 'string' && sim !== '') {
       const prev = db.prepare('SELECT last_sim FROM devices WHERE id=?').get(req.device.id).last_sim;
@@ -116,8 +162,17 @@ export function deviceRouter(db) {
       }
       db.prepare('UPDATE devices SET last_sim=? WHERE id=?').run(sim, req.device.id);
     }
-    db.prepare('UPDATE devices SET reported_locked=?, reported_at=?, online_last_seen=? WHERE id=?')
-      .run(locked ? 1 : 0, now, now, req.device.id);
+    db.prepare('UPDATE devices SET reported_locked=?, reported_at=?, online_last_seen=?, device_owner=?, app_version=? WHERE id=?')
+      .run(locked ? 1 : 0, now, now, deviceOwner ? 1 : 0, typeof appVersion === 'string' ? appVersion.slice(0, 40) : null, req.device.id);
+    if (typeof adminActive === 'boolean') db.prepare('UPDATE devices SET admin_active=? WHERE id=?').run(adminActive ? 1 : 0, req.device.id);
+    // What the device says it has actually enforced, so the console can verify each control.
+    if (applied && typeof applied === 'object' && !Array.isArray(applied)) {
+      const strs = (v) => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 500) : []);
+      db.prepare('UPDATE devices SET applied_json=? WHERE id=?').run(JSON.stringify({
+        blockedPackages: strs(applied.blockedPackages), cameraDisabled: applied.cameraDisabled === true,
+        restrictions: strs(applied.restrictions), lockSource: typeof applied.lockSource === 'string' ? applied.lockSource.slice(0, 20) : null,
+        lockMessage: typeof applied.lockMessage === 'string' ? applied.lockMessage.slice(0, 300) : null, at: now }), req.device.id);
+    }
     logEvent(db, { deviceId: req.device.id, actor: 'device', kind: 'status', detail: { deviceOwner, appVersion } });
     res.json({ ok: true });
   });

@@ -38,6 +38,39 @@ class DeviceApi {
 
   Map<String, String> _auth(String token) => {'authorization': 'Bearer $token', 'content-type': 'application/json'};
 
+  // The loan and the controls the customer is asked to acknowledge, looked up by activation code.
+  Future<Map<String, dynamic>> enrolPreview(String licenseKey) async {
+    final r = await _c.post(Uri.parse('$base/api/device/enrol-preview'),
+        headers: {'content-type': 'application/json'}, body: jsonEncode({'licenseKey': licenseKey}));
+    final m = await _json(r);
+    final rawC = m['controls'];
+    return {
+      ...m,
+      'loan': parseLoan(m['loan']),
+      'controls': rawC is List
+          ? rawC.whereType<Map>().map((e) => (e['label'] ?? '').toString()).where((s) => s.isNotEmpty).toList()
+          : <String>[],
+    };
+  }
+
+  // Loan figures in paise; null when the device has no plan. Missing numbers become 0.
+  static Map<String, dynamic>? parseLoan(dynamic raw) {
+    if (raw is! Map) return null;
+    int n(String k) => raw[k] is num ? (raw[k] as num).round() : 0;
+    return {
+      for (final k in const ['totalPrice', 'downPayment', 'instalmentAmount', 'months', 'paidCount',
+        'outstanding', 'overdueAmount', 'overdueCount']) k: n(k),
+      'nextDue': raw['nextDue'] is String ? raw['nextDue'] : null,
+    };
+  }
+
+  // The customer's own copy of the acknowledgement, with live loan figures.
+  Future<Map<String, dynamic>> agreement(String token) async {
+    final r = await _c.get(Uri.parse('$base/api/device/agreement'), headers: _auth(token));
+    final m = await _json(r);
+    return {...m, 'loan': parseLoan(m['loan'])};
+  }
+
   Future<Map<String, dynamic>> enrol({
     required String licenseKey, required String imei, required String model,
     required String phoneNumber, required String customerName, required String signatureText}) async {
@@ -85,6 +118,7 @@ class DeviceApi {
       'alarm': m['alarm'] == true,
       'restrictions': restr,
       'offlineLockAfter': rawO is String && rawO.isNotEmpty ? rawO : null,
+      'loan': parseLoan(m['loan']),
     };
   }
 
@@ -103,12 +137,15 @@ class DeviceApi {
     await _json(r);
   }
 
-  Future<void> reportStatus(String token, {required bool locked, required bool deviceOwner, String? sim}) async {
+  Future<void> reportStatus(String token,
+      {required bool locked, required bool deviceOwner, String? sim, Map<String, dynamic>? applied, bool? adminActive}) async {
     final r = await _c.post(Uri.parse('$base/api/device/status'),
         headers: _auth(token),
         body: jsonEncode({
           'locked': locked, 'deviceOwner': deviceOwner, 'appVersion': appVersion,
           if (sim != null && sim.isNotEmpty) 'sim': sim,
+          if (applied != null) 'applied': applied,
+          if (adminActive != null) 'adminActive': adminActive,
         }));
     await _json(r);
   }

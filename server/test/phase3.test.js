@@ -25,7 +25,7 @@ async function setup() {
     const rt = await (await post('/api/admin/retailers', SH, { name })).json();
     const keys = await (await post('/api/admin/license-keys', SH, { retailerId: rt.id })).json();
     const dev = await (await post('/api/admin/devices', SH, { licenseKey: keys[0].key, imei: '1', model: 'm', phoneNumber: '9', lockMessage: 'pay up' })).json();
-    const enr = await (await post('/api/device/enrol', J, { licenseKey: keys[0].key, imei: '1', model: 'm', phoneNumber: '9', consent: { agreed: true } })).json();
+    const enr = await (await post('/api/device/enrol', J, { licenseKey: keys[0].key, imei: '1', model: 'm', phoneNumber: '9', consent: { agreed: true, customerName: 'C' } })).json();
     const email = `r${rt.id}@x.y`;
     db.prepare('INSERT INTO admins(retailer_id,email,password_hash,role,created_at) VALUES(?,?,?,?,?)')
       .run(rt.id, email, (await import('bcryptjs')).default.hashSync('pw123456', 4), 'retailer', new Date().toISOString());

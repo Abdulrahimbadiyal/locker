@@ -22,6 +22,20 @@ class LockBridge {
 
   Future<bool> isDeviceOwner() async => (await _ch.invokeMethod<bool>('isDeviceOwner')) ?? false;
   Future<Map> deviceInfo() async => (await _ch.invokeMethod<Map>('deviceInfo')) ?? {};
+  Future<bool> isAdminActive() async {
+    try { return (await _ch.invokeMethod<bool>('isAdminActive')) ?? false; } catch (_) { return false; }
+  }
+
+  // Blocks uninstall (Device Owner) or asks the customer to enable device admin (otherwise).
+  Future<void> requestDeviceAdmin() async {
+    try { await _ch.invokeMethod('requestDeviceAdmin'); } catch (_) {/* best effort */}
+  }
+
+  // Lifts every control and gives up Device Owner, so the app can be uninstalled.
+  Future<void> release() async {
+    try { await _ch.invokeMethod('release'); } catch (_) {/* best effort */}
+  }
+
   Future<void> lock(String message) => _ch.invokeMethod('lock', {'message': message});
   Future<void> unlock() => _ch.invokeMethod('unlock');
 

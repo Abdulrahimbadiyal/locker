@@ -71,11 +71,11 @@ test('cross-device ack is 404 and plan validation / duplicates / re-pay are reje
   // second device's token cannot ack first device's command
   const k = (await (await post('/api/admin/license-keys', { retailerId: 1, count: 1 })).json())[0].key;
   await post('/api/admin/devices', { licenseKey: k, imei: '2', model: 'm', phoneNumber: '8' });
-  await fetch(base + '/api/device/enrol', { method: 'POST', headers: J, body: JSON.stringify({ licenseKey: k, imei: '2', model: 'm', phoneNumber: '8', consent: { agreed: true } }) });
+  await fetch(base + '/api/device/enrol', { method: 'POST', headers: J, body: JSON.stringify({ licenseKey: k, imei: '2', model: 'm', phoneNumber: '8', consent: { agreed: true, customerName: 'C' } }) });
   const lock = await (await post(`/api/admin/devices/${dev1.id}/lock`)).json();
   const k3 = (await (await post('/api/admin/license-keys', { retailerId: 1 })).json())[0].key;
   await post('/api/admin/devices', { licenseKey: k3, imei: '3', model: 'm', phoneNumber: '7' });
-  const tok = (await (await fetch(base + '/api/device/enrol', { method: 'POST', headers: J, body: JSON.stringify({ licenseKey: k3, imei: '3', model: 'm', phoneNumber: '7', consent: { agreed: true } }) })).json()).deviceToken;
+  const tok = (await (await fetch(base + '/api/device/enrol', { method: 'POST', headers: J, body: JSON.stringify({ licenseKey: k3, imei: '3', model: 'm', phoneNumber: '7', consent: { agreed: true, customerName: 'C' } }) })).json()).deviceToken;
   const res = await fetch(base + `/api/device/commands/${lock.commandId}/ack`, { method: 'POST', headers: { ...J, authorization: `Bearer ${tok}` }, body: JSON.stringify({ ok: true }) });
   assert.equal(res.status, 404);
   srv.close();

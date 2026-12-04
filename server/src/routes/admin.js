@@ -3,7 +3,8 @@ import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { requireAdmin } from '../auth.js';
 import { requireCapability } from '../services/capabilities.js';
-import { buildSchedule } from '../services/emi.js';
+import { buildSchedule, quote } from '../services/emi.js';
+import { GRANTABLE, capabilitiesOf } from '../services/capabilities.js';
 import { logEvent, enqueue } from '../services/commands.js';
 import { settleInstalment, createPaymentLink } from '../services/payments.js';
 import { runAll, getSettings } from '../services/automation.js';
@@ -11,16 +12,44 @@ import { notify } from '../services/notifications.js';
 import { getRestrictions, setRestrictions } from '../services/restrictions.js';
 import { LOCATION_HISTORY_CAP } from '../services/location.js';
 import { getPickerList, getPolicy, setPolicy, isBlockable } from '../services/apppolicy.js';
+import { loanSummary, getAcknowledgement } from '../services/loan.js';
+import { accountRoutes } from './accounts.js';
 
 const genKey = () => 'LK-' + crypto.randomBytes(5).toString('hex').toUpperCase();
 export const scopeRetailer = (req) => {
   if (req.admin.role === 'super') return null;
+  if (Array.isArray(req.admin.permissions) && req.admin.permissions.includes('all_retailers')) return null;
   return req.admin.retailerId == null ? -1 : req.admin.retailerId; // -1 matches no retailer
 };
 
+// Reads the admin's current row on every request, so access granted or removed by the
+// super admin (and a deleted account) takes effect at once, not when the login expires.
+export const loadAdmin = (db) => (req, res, next) => {
+  const row = db.prepare('SELECT email,name,role,retailer_id,permissions_json FROM admins WHERE id=?').get(req.admin.id);
+  if (!row) return res.status(401).json({ error: 'unauthorized' });
+  let perms = [];
+  try { perms = JSON.parse(row.permissions_json || '[]'); } catch { perms = []; }
+  req.admin = { ...req.admin, role: row.role, retailerId: row.retailer_id, email: row.email, name: row.name,
+    permissions: Array.isArray(perms) ? perms.filter(x => GRANTABLE.includes(x)) : [] };
+  next();
+};
+
+// Shared by the plan route and account creation. `q` is an EMI generator quote.
+export function insertPlan(db, deviceId, q) {
+  const info = db.prepare(`INSERT INTO emi_plans(device_id,total_price,down_payment,instalment_amount,months,start_date,
+    principal,annual_rate_pct,interest_type,processing_fee,fee_financed) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(deviceId, q.price, q.downPayment, q.emi, q.months, q.startDate, q.principal, q.annualRatePct, q.interestType, q.processingFee, q.feeFinanced ? 1 : 0);
+  const ins = db.prepare('INSERT INTO instalments(plan_id,seq,due_date,amount,status,principal,interest) VALUES(?,?,?,?,?,?,?)');
+  for (const row of q.rows) ins.run(info.lastInsertRowid, row.seq, row.dueDate, row.amount, 'due', row.principal, row.interest);
+  return info.lastInsertRowid;
+}
+
 export function adminRouter(db) {
   const r = express.Router();
-  r.use(requireAdmin);
+  r.use(requireAdmin, loadAdmin(db));
+
+  r.get('/profile', (req, res) => res.json({ id: req.admin.id, email: req.admin.email, name: req.admin.name, role: req.admin.role,
+    retailerId: req.admin.retailerId, permissions: req.admin.permissions, capabilities: capabilitiesOf(req.admin.role, req.admin.permissions) }));
 
   r.post('/retailers', (req, res) => {
     if (req.admin.role !== 'super') return res.status(403).json({ error: 'super only' });
@@ -88,12 +117,21 @@ export function adminRouter(db) {
       const nextDue = unpaid[0]?.due_date || null;
       const online = d.online_last_seen && (now - new Date(d.online_last_seen)) < 120000;
       const blockedCount = db.prepare('SELECT COUNT(*) n FROM blocked_apps WHERE device_id=?').get(d.id).n;
-      const { device_token_hash, sms_secret_hash, last_sim, sim_changed_at, restrictions_json, last_lat, last_lng, last_loc_at, ...safe } = d;
+      const { device_token_hash, sms_secret_hash, last_sim, sim_changed_at, restrictions_json, last_lat, last_lng, last_loc_at, applied_json, device_owner, app_version, ...safe } = d;
+      const ack = getAcknowledgement(db, d.id);
+      let applied = null;
+      try { applied = applied_json ? JSON.parse(applied_json) : null; } catch { applied = null; }
       const restrictions = getRestrictions(db, d.id);
       return { ...safe, locked: d.status === 'locked', online: !!online, nextDue, balance,
         blockedCount, cameraDisabled: !!d.camera_disabled,
         restrictions, restrictionCount: Object.values(restrictions).filter(Boolean).length, simChanged: sim_changed_at != null,
-        lastLocation: last_loc_at ? { lat: last_lat, lng: last_lng, at: last_loc_at } : null };
+        lastLocation: last_loc_at ? { lat: last_lat, lng: last_lng, at: last_loc_at } : null,
+        released: !!d.released_at, adminActive: !!d.admin_active,
+        uninstallProtected: !!device_token_hash && !!device_owner,
+        retailerName: db.prepare('SELECT name FROM retailers WHERE id=?').get(d.retailer_id)?.name || null,
+        enrolled: !!device_token_hash, deviceOwner: !!device_owner, appVersion: app_version || null, applied,
+        loan: loanSummary(db, d.id, now),
+        acknowledged: !!ack, customerName: ack?.customerName || null, acknowledgedAt: ack?.agreedAt || null };
     }));
   });
 
@@ -103,6 +141,15 @@ export function adminRouter(db) {
     if (!dev) return res.status(404).json({ error: 'no device' });
     const scope = scopeRetailer(req);
     if (scope && dev.retailer_id !== scope) return res.status(403).json({ error: 'not yours' });
+    if (req.body && req.body.price !== undefined) {
+      // EMI generator shape: price, advance, interest, months, processing fee.
+      if (db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(id)) return res.status(409).json({ error: 'device already has a plan' });
+      let q;
+      try { q = quote(req.body); } catch (e) { return res.status(400).json({ error: e.message }); }
+      const planId = db.transaction(() => insertPlan(db, id, q))();
+      logEvent(db, { deviceId: id, actor: `admin:${req.admin.id}`, kind: 'plan_created', detail: { planId } });
+      return res.status(201).json({ planId, instalments: q.rows, quote: q });
+    }
     const { totalPrice, downPayment, instalmentAmount, months, startDate } = req.body || {};
     const nums = [totalPrice, downPayment, instalmentAmount, months];
     if (!nums.every(Number.isInteger) || nums.some(n => n < 0) || months < 1 || downPayment > totalPrice
@@ -135,6 +182,30 @@ export function adminRouter(db) {
     if (scope && dev.retailer_id !== scope) { res.status(403).json({ error: 'not yours' }); return null; }
     return dev;
   };
+
+  // The customer's loan acknowledgement: who agreed, when, to which terms and controls.
+  r.get('/devices/:id/consent', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const ack = getAcknowledgement(db, dev.id);
+    if (!ack) return res.status(404).json({ error: 'not acknowledged' });
+    res.json(ack);
+  });
+
+  // Ask the device for a fresh fix: it reports its location when it takes this command.
+  r.post('/devices/:id/locate', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const commandId = enqueue(db, dev.id, 'PING', { locate: true });
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'location_requested' });
+    res.json({ commandId, requestedAt: new Date().toISOString() });
+  });
+
+  // Recent commands with their delivery state, so the console can show each one being acked.
+  r.get('/devices/:id/commands', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    res.json(db.prepare('SELECT id,type,status,created_at,acked_at,result_json FROM commands WHERE device_id=? ORDER BY id DESC LIMIT 30').all(dev.id)
+      .map(c => ({ id: c.id, type: c.type, status: c.status, createdAt: c.created_at, ackedAt: c.acked_at,
+        result: c.result_json ? JSON.parse(c.result_json) : null })));
+  });
 
   r.get('/devices/:id/locations', (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
@@ -308,7 +379,12 @@ export function adminRouter(db) {
   });
 
   // ---- Phase 6: admin management and reports ----
-  const publicAdmin = ({ password_hash, ...a }) => a;
+  const publicAdmin = ({ password_hash, permissions_json, ...a }) => {
+    let permissions = [];
+    try { permissions = JSON.parse(permissions_json || '[]'); } catch { permissions = []; }
+    return { ...a, permissions, capabilities: capabilitiesOf(a.role, permissions) };
+  };
+  const cleanPerms = (v) => (Array.isArray(v) ? [...new Set(v.filter(x => GRANTABLE.includes(x)))] : []);
 
   r.post('/admins', requireCapability('manage_admins'), (req, res) => {
     const { password } = req.body || {};
@@ -320,7 +396,9 @@ export function adminRouter(db) {
     if (password.length < 8) return res.status(400).json({ error: 'password must be at least 8 characters' });
     if (req.admin.role === 'super') {
       if (role !== 'retailer' && role !== 'staff') return res.status(400).json({ error: 'role must be retailer or staff' });
-      if (!Number.isInteger(retailerId) || !db.prepare('SELECT id FROM retailers WHERE id=?').get(retailerId)) {
+      // A member with no store is on the super admin's own team and works across every store.
+      if (retailerId == null) retailerId = null;
+      else if (!Number.isInteger(retailerId) || !db.prepare('SELECT id FROM retailers WHERE id=?').get(retailerId)) {
         return res.status(400).json({ error: 'valid retailerId required' });
       }
     } else {
@@ -329,10 +407,14 @@ export function adminRouter(db) {
       retailerId = req.admin.retailerId;
     }
     if (db.prepare('SELECT id FROM admins WHERE email=?').get(email)) return res.status(409).json({ error: 'email already exists' });
-    const info = db.prepare('INSERT INTO admins(retailer_id,email,password_hash,role,created_at) VALUES(?,?,?,?,?)')
-      .run(retailerId, email, bcrypt.hashSync(password, 10), role, new Date().toISOString());
+    // Only the super admin hands out extra access.
+    const perms = req.admin.role === 'super' ? cleanPerms(req.body?.permissions) : [];
+    if (req.admin.role === 'super' && retailerId == null && !perms.includes('all_retailers')) perms.push('all_retailers');
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 80) : null;
+    const info = db.prepare('INSERT INTO admins(retailer_id,email,password_hash,role,created_at,permissions_json,name) VALUES(?,?,?,?,?,?,?)')
+      .run(retailerId, email, bcrypt.hashSync(password, 10), role, new Date().toISOString(), JSON.stringify(perms), name);
     logEvent(db, { actor: `admin:${req.admin.id}`, kind: 'admin_created', detail: { adminId: Number(info.lastInsertRowid), role, retailerId } });
-    res.status(201).json({ id: Number(info.lastInsertRowid), email, role, retailerId });
+    res.status(201).json({ id: Number(info.lastInsertRowid), email, name, role, retailerId, permissions: perms });
   });
 
   r.get('/admins', requireCapability('manage_admins'), (req, res) => {
@@ -341,6 +423,35 @@ export function adminRouter(db) {
       ? db.prepare('SELECT * FROM admins WHERE retailer_id=? ORDER BY id').all(scope)
       : db.prepare('SELECT * FROM admins ORDER BY id').all();
     res.json(rows.map(publicAdmin));
+  });
+
+  r.put('/admins/:id/permissions', (req, res) => {
+    if (req.admin.role !== 'super') return res.status(403).json({ error: 'super only' });
+    const target = db.prepare('SELECT * FROM admins WHERE id=?').get(Number(req.params.id));
+    if (!target) return res.status(404).json({ error: 'no such admin' });
+    if (target.role === 'super') return res.status(400).json({ error: 'a super admin already has every permission' });
+    if (!Array.isArray(req.body?.permissions) || req.body.permissions.some(x => !GRANTABLE.includes(x))) {
+      return res.status(400).json({ error: `permissions must be a list from: ${GRANTABLE.join(', ')}` });
+    }
+    const perms = cleanPerms(req.body.permissions);
+    db.prepare('UPDATE admins SET permissions_json=? WHERE id=?').run(JSON.stringify(perms), target.id);
+    logEvent(db, { actor: `admin:${req.admin.id}`, kind: 'admin_permissions_set', detail: { adminId: target.id, permissions: perms } });
+    res.json({ id: target.id, permissions: perms });
+  });
+
+  r.delete('/admins/:id', requireCapability('manage_admins'), (req, res) => {
+    const target = db.prepare('SELECT * FROM admins WHERE id=?').get(Number(req.params.id));
+    if (!target) return res.status(404).json({ error: 'no such admin' });
+    if (target.id === req.admin.id) return res.status(400).json({ error: 'you cannot remove yourself' });
+    if (req.admin.role !== 'super' && (target.role !== 'staff' || target.retailer_id !== req.admin.retailerId)) {
+      return res.status(403).json({ error: 'forbidden' });
+    }
+    if (target.role === 'super' && db.prepare("SELECT COUNT(*) n FROM admins WHERE role='super'").get().n <= 1) {
+      return res.status(400).json({ error: 'cannot remove the last super admin' });
+    }
+    db.prepare('DELETE FROM admins WHERE id=?').run(target.id);
+    logEvent(db, { actor: `admin:${req.admin.id}`, kind: 'admin_removed', detail: { adminId: target.id, email: target.email } });
+    res.json({ ok: true });
   });
 
   const validDate = (v) => v === undefined || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
@@ -396,5 +507,6 @@ export function adminRouter(db) {
       detail: e.detail_json ? JSON.parse(e.detail_json) : null, createdAt: e.created_at })));
   });
 
+  accountRoutes(r, db, { ownDeviceOr });
   return r;
 }

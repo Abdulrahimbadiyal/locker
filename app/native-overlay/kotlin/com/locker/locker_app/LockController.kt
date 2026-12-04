@@ -59,6 +59,56 @@ class LockController(private val context: Context) {
 
   fun deviceModel(): String = Build.MODEL ?: ""
 
+  // The handset's IMEI, used to bind the activation code to this phone. Android 10+ only
+  // lets a Device Owner read it; anything else gets "" and the server keeps the IMEI the
+  // retailer recorded.
+  @Suppress("MissingPermission", "DEPRECATION", "HardwareIds")
+  fun readImei(): String {
+    return try {
+      if (!has(android.Manifest.permission.READ_PHONE_STATE)) return ""
+      val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return ""
+      (if (Build.VERSION.SDK_INT >= 26) tm.imei else tm.deviceId) ?: ""
+    } catch (e: Throwable) { "" }
+  }
+
+  fun isAdminActive(): Boolean = try { dpm.isAdminActive(admin) } catch (e: Throwable) { false }
+
+  // Device Owner: the customer cannot uninstall the app at all. Applied at activation and
+  // re-applied on every reconcile.
+  fun protectUninstall() {
+    try { if (isDeviceOwner()) dpm.setUninstallBlocked(admin, context.packageName, true) } catch (e: Throwable) {}
+  }
+
+  // Not Device Owner: ask the customer to make the app a device admin. Android then
+  // refuses to uninstall it until that is switched off again. Weaker than Device Owner.
+  fun requestDeviceAdmin(activity: Activity) {
+    try {
+      if (isDeviceOwner() || isAdminActive()) return
+      val i = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+        .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+        .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+          "This phone is financed. Your financier manages it until the loan is repaid, as you acknowledged.")
+      activity.startActivity(i)
+    } catch (e: Throwable) {}
+  }
+
+  // The financier released this phone: lift every control, give up Device Owner and device
+  // admin, forget the session. After this the app is an ordinary app and can be uninstalled.
+  fun release(activity: Activity) {
+    try { activity.stopLockTask() } catch (e: Throwable) {}
+    val owner = try { isDeviceOwner() } catch (e: Throwable) { false }
+    if (owner) {
+      try { applyRestrictions(emptyMap()) } catch (e: Throwable) {}
+      try { applyAppPolicy(emptyList(), false) } catch (e: Throwable) {}
+      try { dpm.setLockTaskPackages(admin, arrayOf()) } catch (e: Throwable) {}
+      try { dpm.setUninstallBlocked(admin, context.packageName, false) } catch (e: Throwable) {}
+      try { @Suppress("DEPRECATION") dpm.clearDeviceOwnerApp(context.packageName) } catch (e: Throwable) {}
+    }
+    try { dpm.removeActiveAdmin(admin) } catch (e: Throwable) {}
+    try { context.getSharedPreferences(SmsReceiver.PREFS, Context.MODE_PRIVATE).edit().clear().apply() } catch (e: Throwable) {}
+    try { context.stopService(Intent(context, LockerForegroundService::class.java)) } catch (e: Throwable) {}
+  }
+
   fun listInstalledApps(): List<Map<String, Any>> {
     val pm = context.packageManager
     return pm.getInstalledApplications(0).map { ai ->
@@ -114,7 +164,7 @@ class LockController(private val context: Context) {
         else dpm.clearUserRestriction(admin, restriction)
       } catch (e: Throwable) { /* unsupported on this device: skip this key */ }
     }
-    try { dpm.setUninstallBlocked(admin, context.packageName, true) } catch (e: Throwable) {}
+    protectUninstall()
   }
 
   // Device Owner can grant its own runtime permissions silently. Best effort.

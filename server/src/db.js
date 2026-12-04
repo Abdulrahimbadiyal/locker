@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS instalments (
 );
 CREATE TABLE IF NOT EXISTS commands (
   id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id),
-  type TEXT NOT NULL CHECK(type IN ('LOCK','UNLOCK','PING','REMIND','ALARM','SET_MESSAGE')), payload_json TEXT,
+  type TEXT NOT NULL CHECK(type IN ('LOCK','UNLOCK','PING','REMIND','ALARM','SET_MESSAGE','RELEASE')), payload_json TEXT,
   status TEXT NOT NULL CHECK(status IN ('pending','sent','acked')) DEFAULT 'pending',
   created_at TEXT NOT NULL, acked_at TEXT, result_json TEXT
 );
@@ -71,6 +71,12 @@ CREATE TABLE IF NOT EXISTS notifications (
   status TEXT NOT NULL CHECK(status IN ('pending','delivered','sent')) DEFAULT 'pending'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS notifications_inst_stage ON notifications(instalment_id, stage);
+CREATE TABLE IF NOT EXISTS customers (
+  id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id),
+  name TEXT NOT NULL, phone TEXT, address TEXT,
+  pan_enc TEXT, pan_last4 TEXT, aadhaar_enc TEXT, aadhaar_last4 TEXT,
+  created_by INTEGER, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
@@ -130,6 +136,28 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
   if (!devCols.includes('last_lng')) db.exec('ALTER TABLE devices ADD COLUMN last_lng REAL');
   if (!devCols.includes('last_loc_at')) db.exec('ALTER TABLE devices ADD COLUMN last_loc_at TEXT');
   if (!devCols.includes('sms_secret_hash')) db.exec('ALTER TABLE devices ADD COLUMN sms_secret_hash TEXT');
+  // Loan acknowledgement and control verification: what the device last reported
+  if (!devCols.includes('device_owner')) db.exec('ALTER TABLE devices ADD COLUMN device_owner INTEGER');
+  if (!devCols.includes('app_version')) db.exec('ALTER TABLE devices ADD COLUMN app_version TEXT');
+  if (!devCols.includes('applied_json')) db.exec('ALTER TABLE devices ADD COLUMN applied_json TEXT');
+  const conCols = db.prepare('PRAGMA table_info(consents)').all().map(c => c.name);
+  if (!conCols.includes('ack_json')) db.exec('ALTER TABLE consents ADD COLUMN ack_json TEXT');
+  // Customer accounts, IMEI binding, release
+  for (const [c, ddl] of [['customer_id', 'INTEGER'], ['reported_imei', 'TEXT'], ['released_at', 'TEXT'], ['admin_active', 'INTEGER']]) {
+    if (!devCols.includes(c)) db.exec(`ALTER TABLE devices ADD COLUMN ${c} ${ddl}`);
+  }
+  // EMI generator: interest, processing fee and the principal/interest split of each instalment
+  const planCols = db.prepare('PRAGMA table_info(emi_plans)').all().map(c => c.name);
+  for (const [c, ddl] of [['principal', 'INTEGER'], ['annual_rate_pct', 'REAL NOT NULL DEFAULT 0'], ['interest_type', "TEXT NOT NULL DEFAULT 'none'"],
+    ['processing_fee', 'INTEGER NOT NULL DEFAULT 0'], ['fee_financed', 'INTEGER NOT NULL DEFAULT 0']]) {
+    if (!planCols.includes(c)) db.exec(`ALTER TABLE emi_plans ADD COLUMN ${c} ${ddl}`);
+  }
+  const instCols = db.prepare('PRAGMA table_info(instalments)').all().map(c => c.name);
+  for (const c of ['principal', 'interest']) if (!instCols.includes(c)) db.exec(`ALTER TABLE instalments ADD COLUMN ${c} INTEGER`);
+  // Team access granted by the super admin, on top of the role
+  const admCols = db.prepare('PRAGMA table_info(admins)').all().map(c => c.name);
+  if (!admCols.includes('permissions_json')) db.exec("ALTER TABLE admins ADD COLUMN permissions_json TEXT NOT NULL DEFAULT '[]'");
+  if (!admCols.includes('name')) db.exec('ALTER TABLE admins ADD COLUMN name TEXT');
   // Phase 3: per-retailer automation overrides (NULL = inherit the global settings rows)
   const retCols = db.prepare('PRAGMA table_info(retailers)').all().map(c => c.name);
   if (!retCols.includes('auto_lock_enabled')) db.exec('ALTER TABLE retailers ADD COLUMN auto_lock_enabled INTEGER');
@@ -137,12 +165,12 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
   db.exec("INSERT OR IGNORE INTO settings(key,value) VALUES('auto_lock_enabled','0'),('auto_lock_grace_days','3')");
   // Phase 3: widen the commands.type CHECK (SQLite cannot alter a CHECK, so rebuild once)
   const cmdSql = db.prepare("SELECT sql FROM sqlite_master WHERE name='commands'").get().sql;
-  if (!cmdSql.includes('REMIND')) {
+  if (!cmdSql.includes('RELEASE')) {
     db.exec('PRAGMA foreign_keys = OFF');
     db.transaction(() => db.exec(`ALTER TABLE commands RENAME TO commands_old;
       CREATE TABLE commands (
         id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id),
-        type TEXT NOT NULL CHECK(type IN ('LOCK','UNLOCK','PING','REMIND','ALARM','SET_MESSAGE')), payload_json TEXT,
+        type TEXT NOT NULL CHECK(type IN ('LOCK','UNLOCK','PING','REMIND','ALARM','SET_MESSAGE','RELEASE')), payload_json TEXT,
         status TEXT NOT NULL CHECK(status IN ('pending','sent','acked')) DEFAULT 'pending',
         created_at TEXT NOT NULL, acked_at TEXT, result_json TEXT
       );
@@ -158,9 +186,10 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
       CREATE TABLE admins (
         id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id),
         email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
-        role TEXT NOT NULL CHECK(role IN ('super','retailer','staff')), created_at TEXT NOT NULL
+        role TEXT NOT NULL CHECK(role IN ('super','retailer','staff')), created_at TEXT NOT NULL,
+        permissions_json TEXT NOT NULL DEFAULT '[]', name TEXT
       );
-      INSERT INTO admins SELECT id,retailer_id,email,password_hash,role,created_at FROM admins_old;
+      INSERT INTO admins(id,retailer_id,email,password_hash,role,created_at) SELECT id,retailer_id,email,password_hash,role,created_at FROM admins_old;
       DROP TABLE admins_old;`))();
     db.exec('PRAGMA foreign_keys = ON');
   }

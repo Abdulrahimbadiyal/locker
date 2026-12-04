@@ -34,6 +34,9 @@ export function createApp(db) {
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
 
+  // The console is the front door.
+  app.get('/', (req, res) => res.redirect('/admin/'));
+
   // Client APK downloads (admin is the web console at /admin — no admin APK).
   const downloadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'downloads');
   app.get('/downloads', (req, res) => {
@@ -43,7 +46,7 @@ export function createApp(db) {
     const rows = files.length
       ? files.map(f => `<li><a class="btn" href="/downloads/${encodeURIComponent(f)}">${esc(f)}</a></li>`).join('')
       : '<li class="muted">No files uploaded yet.</li>';
-    res.set('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Locker downloads</title><style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#0b0f14;color:#f4f7fa;max-width:720px;margin:0 auto;padding:24px}h1{font-size:24px}a{color:#2f80ed}.muted{color:#9aa7b5}.card{background:#141b24;border:1px solid #263241;border-radius:14px;padding:18px;margin:16px 0}ul{list-style:none;padding:0}.btn{display:inline-block;background:#2f80ed;color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600;margin:6px 0}ol{padding-left:20px}</style></head><body><h1>Locker</h1><div class="card"><h2>Client app (Android)</h2><ul>${rows}</ul><ol><li><b>If an older Locker app is already on the phone, remove it first</b> (a different build cannot install over it — Android shows &ldquo;App not installed&rdquo;): Settings &rarr; Security &rarr; Device admin apps &rarr; turn off Locker, then uninstall it.</li><li>Open this page on the Android phone in Chrome and tap <b>lock-app.apk</b>.</li><li>When asked, allow Chrome to install unknown apps, then tap Install. If Play Protect warns, tap &ldquo;More details &rarr; Install anyway&rdquo;.</li><li>Open Locker. The Server URL is pre-filled (https://applock.orbit-group.online); enroll with the code from the admin console.</li></ol></div><div class="card"><h2>Admin</h2><p>The admin runs in the browser at <a href="/admin">/admin</a> (add it to your home screen). There is no admin APK.</p></div></body></html>`);
+    res.set('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Locker downloads</title><style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#0b0f14;color:#f4f7fa;max-width:720px;margin:0 auto;padding:24px}h1{font-size:24px}a{color:#2f80ed}.muted{color:#9aa7b5}.card{background:#141b24;border:1px solid #263241;border-radius:14px;padding:18px;margin:16px 0}ul{list-style:none;padding:0}.btn{display:inline-block;background:#2f80ed;color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600;margin:6px 0}ol{padding-left:20px}</style></head><body><h1>Locker</h1><div class="card"><h2>Client app (Android)</h2><ul>${rows}</ul><ol><li><b>If an older Locker app is already on the phone, remove it first</b> (a different build cannot install over it — Android shows &ldquo;App not installed&rdquo;): Settings &rarr; Security &rarr; Device admin apps &rarr; turn off Locker, then uninstall it.</li><li>Open this page on the Android phone in Chrome and tap <b>${esc(files.find(f => f.endsWith('.apk')) || 'the APK')}</b>.</li><li>When asked, allow Chrome to install unknown apps, then tap Install. If Play Protect warns, tap &ldquo;More details &rarr; Install anyway&rdquo;.</li><li>Open Locker. The Server URL is pre-filled (https://${esc(req.get('host') || '')}); enroll with the code from the admin console.</li></ol></div><div class="card"><h2>Admin</h2><p>The admin runs in the browser at <a href="/admin">/admin</a> (add it to your home screen). There is no admin APK.</p></div></body></html>`);
   });
   // Direct, force-download link: /download/<filename>
   app.get('/download/:file', (req, res) => {
@@ -64,7 +67,11 @@ export function createApp(db) {
   }));
   const __dir = path.dirname(fileURLToPath(import.meta.url));
   const spa = path.join(__dir, '..', 'public', 'admin');
-  app.use('/admin', express.static(spa));
+  // /admin is the Locker Control console. The older React panel stays at /admin/index.html.
+  // (Express matches '/admin' and '/admin/' with one route, so tell them apart by the URL.)
+  app.get('/admin', (req, res) => (req.originalUrl.split('?')[0].endsWith('/')
+    ? res.sendFile(path.join(spa, 'control.html')) : res.redirect('/admin/')));
+  app.use('/admin', express.static(spa, { redirect: false }));
   app.get('/admin/*', (req, res) => res.sendFile(path.join(spa, 'index.html')));
 
   app.locals.db = db;

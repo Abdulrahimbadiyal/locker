@@ -30,7 +30,7 @@ class _AppRootState extends State<AppRoot> {
     super.initState();
     state.addListener(() => setState(() {}));
     bridge.setSmsCommandListener(_applyPendingSms);
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _poll());
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _poll());
     _restoreSession();
   }
 
@@ -69,7 +69,7 @@ class _AppRootState extends State<AppRoot> {
     try {
       final cmd = await bridge.takePendingSmsCommand();
       if (cmd == 'LOCK') {
-        state.setLocked(true);
+        state.setLocked(true, source: 'sms');
         try { await bridge.lock(state.lockMessage); } catch (_) {}
         await _persistLocked();
       } else if (cmd == 'UNLOCK') {
@@ -111,18 +111,16 @@ class _AppRootState extends State<AppRoot> {
           message: msg is String && msg.isNotEmpty ? msg : null,
           contactNumber: contact is String ? contact : null);
       state.setLocked(desired);
+      state.setLoan(s['loan'] as Map<String, dynamic>?);
       try {
         if (desired) { await bridge.lock(state.lockMessage); } else { await bridge.unlock(); }
       } catch (_) {/* lock call failed (e.g. not device owner): still apply app policy */}
       await _persistLocked();
-      try {
-        final blocked = (s['blockedPackages'] as List?)?.cast<String>() ?? const <String>[];
-        await bridge.applyAppPolicy(blocked, s['cameraDisabled'] == true);
-      } catch (_) {/* best effort */}
-      try {
-        final r = s['restrictions'];
-        if (r is Map) await bridge.applyRestrictions(Map<String, bool>.from(r));
-      } catch (_) {/* best effort */}
+      final blocked = (s['blockedPackages'] as List?)?.cast<String>() ?? const <String>[];
+      final restr = s['restrictions'] is Map ? Map<String, bool>.from(s['restrictions']) : <String, bool>{};
+      await bridge.applyAppPolicy(blocked, s['cameraDisabled'] == true);
+      await bridge.applyRestrictions(restr);
+      state.setPolicy(blocked: blocked, camera: s['cameraDisabled'] == true, restr: restr);
       await _persistOfflineLockAfter(s['offlineLockAfter']);
       await _handleNotifications(t, s);
       if (s['alarm'] == true) await _ring();
@@ -146,7 +144,7 @@ class _AppRootState extends State<AppRoot> {
       final when = DateTime.tryParse(v);
       if (when == null) return;
       if (await bridge.offlineLockCheck(when.millisecondsSinceEpoch)) {
-        state.setLocked(true);
+        state.setLocked(true, source: 'offline');
         try { await bridge.lock(state.lockMessage); } catch (_) {}
         await _persistLocked();
       }
@@ -181,6 +179,14 @@ class _AppRootState extends State<AppRoot> {
     } catch (_) {/* best effort */}
   }
 
+  Future<void> _release() async {
+    await bridge.release();
+    for (final k in const ['device_token', 'locked', 'sms_secret', 'offline_lock_after']) {
+      try { await const FlutterSecureStorage().delete(key: k); } catch (_) {/* best effort */}
+    }
+    state.release();
+  }
+
   Future<void> _poll() async {
     final t = state.token;
     if (t == null) return;
@@ -188,6 +194,12 @@ class _AppRootState extends State<AppRoot> {
     try {
       final cmds = await api.fetchCommands(t);
       for (final c in cmds) {
+        if (c.type == 'RELEASE') {
+          // Confirm first (the token dies with this ack), then let go of the phone.
+          try { await api.ack(t, c.id, ok: true, detail: 'released'); } catch (_) {/* release anyway */}
+          await _release();
+          return;
+        }
         final detail = state.applyCommand(c);
         if (c.type == 'LOCK') { await bridge.lock(state.lockMessage); }
         if (c.type == 'UNLOCK') { await bridge.unlock(); }
@@ -196,6 +208,7 @@ class _AppRootState extends State<AppRoot> {
               (c.payload['title'] ?? 'Payment reminder').toString(), (c.payload['body'] ?? '').toString());
         }
         if (c.type == 'ALARM') { await _ring(); }
+        if (c.type == 'PING' && c.payload['locate'] == true) { await _reportLocation(t); }
         await api.ack(t, c.id, ok: true, detail: detail);
         await _persistLocked();
       }
@@ -210,8 +223,10 @@ class _AppRootState extends State<AppRoot> {
     // self-lock: a /status 5xx on an otherwise-online device must never
     // trigger _offlineCheck and lock the phone.
     try {
+      final owner = await bridge.isDeviceOwner();
       await api.reportStatus(t,
-          locked: state.locked, deviceOwner: await bridge.isDeviceOwner(), sim: await bridge.reportSim());
+          locked: state.locked, deviceOwner: owner, sim: await bridge.reportSim(),
+          applied: state.applied(enforced: owner), adminActive: owner || await bridge.isAdminActive());
       await _reportLocation(t);
     } catch (_) {/* best effort */}
   }
@@ -222,15 +237,21 @@ class _AppRootState extends State<AppRoot> {
   @override
   Widget build(BuildContext context) {
     if (_restoring) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (state.released) return const ReleasedScreen();
     if (state.token == null) return EnrolScreen(initialBase: _base, onEnrolled: (base, t, msg, contact) async {
       try { await const FlutterSecureStorage().write(key: 'server_url', value: base); } catch (_) {/* best effort */}
       setState(() { _base = base; api = DeviceApi(base); });
       state.setSession(t, message: msg, contactNumber: contact);
       try { await bridge.startBackgroundService(base, t); } catch (_) {/* best effort */}
+      await bridge.requestDeviceAdmin();
       _reportApps();
       _poll();
     });
-    if (state.locked) return LockScreen(message: state.lockMessage, contact: state.contact);
-    return StatusScreen(contact: state.contact);
+    if (state.locked) {
+      return LockScreen(message: state.lockMessage, contact: state.contact, amountDue: state.amountDue, source: state.lockSource);
+    }
+    return StatusScreen(contact: state.contact, loan: state.loan, blockedCount: state.blockedPackages.length,
+        cameraDisabled: state.cameraDisabled, restrictionCount: state.restrictions.length,
+        loadAgreement: () => api.agreement(state.token!));
   }
 }

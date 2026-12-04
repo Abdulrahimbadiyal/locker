@@ -1,0 +1,1209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Locker Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+  html, body { margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  /* Layout: two bays side by side, a retailer console (left) driving a live customer phone (right); stacks on narrow screens. */
+  :root {
+    --bg: #eef1f6; --panel: #ffffff; --panel-2: #f6f8fc; --ink: #141a26; --ink-soft: #5a6479;
+    --line: #dde3ee; --line-strong: #c7cfde;
+    --accent: #1f6feb; --accent-soft: #e6effd;
+    --ok: #0f9d6b; --ok-soft: #e2f5ec;
+    --warn: #c77800; --warn-soft: #fdf1dc;
+    --danger: #d83a3a; --danger-soft: #fce4e4;
+    --phone-shell: #0b0e14; --phone-bezel: #202634;
+    --radius: 14px; --shadow: 0 10px 30px rgba(20,26,38,.10), 0 2px 6px rgba(20,26,38,.06);
+    --head: 'Space Grotesk', system-ui, sans-serif;
+    --body: 'Inter', system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0c0f16; --panel: #141926; --panel-2: #10141f; --ink: #eef2fb; --ink-soft: #9aa6bd;
+      --line: #242c3c; --line-strong: #323c52;
+      --accent: #5b9cff; --accent-soft: #16233c;
+      --ok: #3ad29a; --ok-soft: #10261e;
+      --warn: #f0b64a; --warn-soft: #2a2010;
+      --danger: #ff6b6b; --danger-soft: #2c1414;
+      --phone-shell: #05070b; --phone-bezel: #161b26;
+      --shadow: 0 12px 34px rgba(0,0,0,.45), 0 2px 8px rgba(0,0,0,.4);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0c0f16; --panel: #141926; --panel-2: #10141f; --ink: #eef2fb; --ink-soft: #9aa6bd;
+    --line: #242c3c; --line-strong: #323c52;
+    --accent: #5b9cff; --accent-soft: #16233c;
+    --ok: #3ad29a; --ok-soft: #10261e;
+    --warn: #f0b64a; --warn-soft: #2a2010;
+    --danger: #ff6b6b; --danger-soft: #2c1414;
+    --phone-shell: #05070b; --phone-bezel: #161b26;
+    --shadow: 0 12px 34px rgba(0,0,0,.45), 0 2px 8px rgba(0,0,0,.4);
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--body); line-height: 1.45; }
+  .wrap { padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); padding-block: 26px 40px; max-width: 1180px; margin: 0 auto; }
+
+  .masthead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 16px; margin-bottom: 6px; }
+  .masthead h1 { font-family: var(--head); font-weight: 700; font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.1rem); letter-spacing: -.01em; margin: 0; text-wrap: balance; }
+  .masthead .sub { color: var(--ink-soft); font-size: .92rem; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 14px 0 22px; font-size: .8rem; color: var(--ink-soft); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+  .stage { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .9fr); gap: 22px; align-items: start; }
+  @media (max-width: 860px) { .stage { grid-template-columns: 1fr; } }
+
+  /* ---- Admin console ---- */
+  .console { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; min-width: 0; }
+  .console-top { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+  .console-top .tag { font-family: var(--head); font-weight: 600; font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); }
+  .console-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+
+  .device-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--panel-2); }
+  .device-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .device-name { font-family: var(--head); font-weight: 600; font-size: 1.05rem; }
+  .device-sub { color: var(--ink-soft); font-size: .82rem; }
+  .status-pill { font-size: .76rem; font-weight: 600; padding: 4px 11px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; }
+  .pill-ok { background: var(--ok-soft); color: var(--ok); }
+  .pill-locked { background: var(--danger-soft); color: var(--danger); }
+
+  .emi { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line-strong); }
+  .emi .k { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-soft); }
+  .emi .v { font-family: var(--head); font-weight: 600; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+  .v-over { color: var(--warn); }
+
+  .group { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .group > h3 { margin: 0; font-family: var(--head); font-size: .8rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft); padding: 11px 14px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+  .group-inner { padding: 13px 14px; display: flex; flex-direction: column; gap: 11px; }
+
+  .btnrow { display: flex; flex-wrap: wrap; gap: 9px; }
+  button.act { font-family: var(--body); font-weight: 600; font-size: .86rem; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); padding: 9px 14px; border-radius: 9px; cursor: pointer; transition: transform .05s ease, background .15s, border-color .15s; }
+  button.act:hover { border-color: var(--accent); }
+  button.act:active { transform: translateY(1px); }
+  button.act:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  button.ghost-ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  button.act:disabled { opacity: .45; cursor: not-allowed; }
+
+  .msg-row { display: flex; gap: 8px; }
+  .msg-row input { flex: 1; min-width: 0; font-family: var(--body); font-size: .86rem; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--panel); color: var(--ink); }
+  .msg-row input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .toggle .lbl { font-size: .88rem; display: flex; align-items: center; gap: 9px; }
+  .toggle .lbl .ic { width: 22px; text-align: center; }
+  .sw { --w: 42px; position: relative; width: var(--w); height: 24px; flex: 0 0 auto; border: 1px solid var(--line-strong); background: var(--panel-2); border-radius: 999px; cursor: pointer; transition: background .16s, border-color .16s; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--ink-soft); transition: transform .16s, background .16s; }
+  .sw[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+  .sw[aria-pressed="true"]::after { transform: translateX(18px); background: var(--accent); }
+  .sw.danger[aria-pressed="true"] { background: var(--danger-soft); border-color: var(--danger); }
+  .sw.danger[aria-pressed="true"]::after { background: var(--danger); }
+  .sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; }
+  @media (max-width: 520px) { .grid2 { grid-template-columns: 1fr; } }
+
+  .hint { font-size: .76rem; color: var(--ink-soft); }
+  .loc-out { font-size: .82rem; color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 500; }
+  .locmap { position: relative; height: 130px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-strong);
+    background:
+      repeating-linear-gradient(0deg, var(--line) 0 1px, transparent 1px 26px),
+      repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 26px),
+      radial-gradient(circle at 62% 38%, var(--accent-soft), transparent 55%),
+      var(--panel-2);
+    display: grid; place-items: center; }
+  .locmap .empty { color: var(--ink-soft); font-size: .78rem; padding: 0 16px; text-align: center; }
+  .locmap .pin { position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--danger); border: 2px solid #fff; box-shadow: 0 0 0 0 rgba(216,58,58,.55); animation: ping 1.7s ease-out infinite; }
+  .locmap .maptag { position: absolute; left: 8px; bottom: 7px; font-size: .66rem; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-soft); background: var(--panel); padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); }
+  @keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(216,58,58,.55); } 70% { box-shadow: 0 0 0 15px rgba(216,58,58,0); } 100% { box-shadow: 0 0 0 0 rgba(216,58,58,0); } }
+
+  /* ---- Phone ---- */
+  .phone-bay { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  @media (max-width: 860px) { .phone-bay { position: static; } }
+  .phone { width: 300px; max-width: 86vw; aspect-ratio: 300 / 620; background: var(--phone-shell); border: 2px solid var(--phone-bezel); border-radius: 36px; padding: 11px; box-shadow: var(--shadow); position: relative; }
+  .screen { position: relative; width: 100%; height: 100%; border-radius: 26px; overflow: hidden; background: linear-gradient(170deg, #22304a, #121a2b); color: #fff; font-size: 13px; }
+  .notch { position: absolute; top: 7px; left: 50%; transform: translateX(-50%); width: 92px; height: 20px; background: #000; border-radius: 0 0 12px 12px; z-index: 6; }
+  .statusbar { position: absolute; inset: 0 0 auto 0; height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; font-size: 11px; font-weight: 600; z-index: 5; }
+
+  .home { position: absolute; inset: 30px 0 0 0; padding: 14px 14px 0; display: flex; flex-direction: column; }
+  .home-greet { font-family: var(--head); font-weight: 600; font-size: 15px; margin: 4px 2px 12px; text-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  .apps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 6px; }
+  .app { display: flex; flex-direction: column; align-items: center; gap: 5px; cursor: pointer; }
+  .app .ico { width: 46px; height: 46px; border-radius: 13px; display: grid; place-items: center; font-size: 22px; background: rgba(255,255,255,.14); position: relative; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+  .app .nm { font-size: 10px; opacity: .92; text-shadow: 0 1px 3px rgba(0,0,0,.5); }
+  .app.blocked .ico { filter: grayscale(1) brightness(.55); }
+  .app.blocked .ico::after { content: "🔒"; position: absolute; right: -4px; bottom: -4px; font-size: 13px; background: var(--danger); border-radius: 50%; width: 19px; height: 19px; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+  .dock { margin-top: auto; margin-bottom: 14px; display: flex; justify-content: space-around; padding: 10px 8px; background: rgba(255,255,255,.1); border-radius: 18px; backdrop-filter: blur(4px); }
+  .dock .app .nm { display: none; }
+
+  /* notifications */
+  .notifs { position: absolute; top: 34px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 7px; z-index: 7; pointer-events: none; }
+  .notif { background: rgba(14,18,28,.82); border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 8px 11px; backdrop-filter: blur(6px); animation: drop .3s ease; }
+  .notif .t { font-weight: 700; font-size: 11px; display: flex; align-items: center; gap: 6px; }
+  .notif .b { font-size: 11px; opacity: .85; margin-top: 2px; }
+  @keyframes drop { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+
+  /* lock screen */
+  .lock { position: absolute; inset: 0; z-index: 10; background: linear-gradient(165deg, #3a1012, #1a0a16 70%); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 22px 18px; text-align: center; gap: 12px; }
+  .lock .shield { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; font-size: 30px; background: rgba(216,58,58,.22); border: 1px solid rgba(255,107,107,.5); }
+  .lock h2 { font-family: var(--head); font-size: 18px; margin: 0; letter-spacing: .01em; }
+  .lock .lock-msg { font-size: 12.5px; opacity: .9; max-width: 220px; }
+  .lock .due { margin-top: 2px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 9px 14px; font-size: 12px; }
+  .lock .due b { font-family: var(--head); font-size: 16px; display: block; margin-top: 2px; }
+  .lock .call { margin-top: 4px; background: #1a8f53; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-weight: 700; font-size: 13px; cursor: pointer; display: inline-flex; gap: 7px; align-items: center; }
+  .lock .kiosk-note { font-size: 10.5px; opacity: .62; max-width: 220px; margin-top: 2px; }
+  .lock .lock-source { position: absolute; top: 36px; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; opacity: .6; }
+
+  /* toast on phone */
+  .ptoast { position: absolute; left: 12px; right: 12px; bottom: 16px; z-index: 12; background: rgba(10,13,20,.92); border: 1px solid rgba(255,255,255,.16); border-radius: 12px; padding: 9px 12px; font-size: 11.5px; text-align: center; animation: drop .25s ease; }
+
+  .shake { animation: shake .5s ease; }
+  @keyframes shake { 0%,100%{transform:none} 20%{transform:translateX(-6px) rotate(-1deg)} 40%{transform:translateX(6px) rotate(1deg)} 60%{transform:translateX(-4px)} 80%{transform:translateX(4px)} }
+
+  .caption { margin-top: 14px; font-size: .78rem; color: var(--ink-soft); text-align: center; max-width: 300px; }
+
+  .footnote { margin-top: 26px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); font-size: .82rem; color: var(--ink-soft); }
+  .footnote b { color: var(--ink); font-weight: 600; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  /* ---- additions for the live page ---- */
+  .console-top select, .console-top button.mini, .ptools button { font-family: var(--body); font-size: .78rem; font-weight: 600; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); cursor: pointer; }
+  .console-top { flex-wrap: wrap; }
+  .login { display: flex; flex-direction: column; gap: 10px; max-width: 320px; }
+  .login input, .pform input[type=text] { font-family: var(--body); font-size: .9rem; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--panel); color: var(--ink); width: 100%; }
+  .err { color: var(--danger); font-size: .82rem; min-height: 1em; }
+  .ackline { margin-top: 10px; font-size: .82rem; padding: 8px 11px; border-radius: 9px; }
+  .ack-yes { background: var(--ok-soft); color: var(--ok); }
+  .ack-no { background: var(--warn-soft); color: var(--warn); }
+  .ackline code, .smsout { font-family: ui-monospace, Menlo, monospace; font-size: .78rem; word-break: break-all; }
+  .pill-warn { background: var(--warn-soft); color: var(--warn); }
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 18px; font-size: .84rem; }
+  @media (max-width: 520px) { .checks { grid-template-columns: 1fr; } }
+  .chk { display: flex; align-items: center; gap: 8px; }
+  .chk i { width: 9px; height: 9px; border-radius: 50%; background: var(--line-strong); flex: 0 0 auto; }
+  .chk.wait i { background: var(--warn); } .chk.pass i { background: var(--ok); }
+  .chk small { color: var(--ink-soft); margin-left: auto; font-size: .72rem; white-space: nowrap; }
+  .locked-out { opacity: .45; pointer-events: none; }
+  .ptools { display: flex; flex-wrap: wrap; gap: 7px; justify-content: center; max-width: 300px; }
+  .ptools button[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+  .mirror-tag { position: absolute; left: 0; right: 0; bottom: 0; z-index: 11; background: rgba(10,13,20,.9); font-size: 10px; text-align: center; padding: 5px 8px; letter-spacing: .03em; }
+  .pform { position: absolute; inset: 30px 0 0 0; z-index: 9; background: #f5f7fb; color: #141a26; padding: 14px 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 9px; font-size: 12px; }
+  .pform h2 { font-family: var(--head); font-size: 16px; margin: 0; }
+  .pform .box { background: #fff; border: 1px solid #dde3ee; border-radius: 10px; padding: 9px 10px; }
+  .pform .box b { font-family: var(--head); }
+  .pform ul { margin: 4px 0 0; padding-left: 16px; } .pform li { margin: 2px 0; }
+  .pform .kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+  .pform .kv span:first-child { color: #5a6479; }
+  .pform label.agree { display: flex; gap: 7px; align-items: flex-start; }
+  .pform button.go { background: #1f6feb; color: #fff; border: 0; border-radius: 10px; padding: 11px; font-weight: 700; font-size: 13px; cursor: pointer; }
+  .pform button.go:disabled { background: #a9b6cc; cursor: not-allowed; }
+  .pform button.link { background: none; border: 0; color: #1f6feb; font-size: 12px; cursor: pointer; padding: 4px; }
+  .pform .perr { color: #d83a3a; min-height: 1em; }
+  .pform .steps { color: #5a6479; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; }
+  /* ---- Customers / New account / Team views ---- */
+  .nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
+  .nav button { font-family: var(--head); font-weight: 600; font-size: .86rem; padding: 8px 15px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink-soft); cursor: pointer; }
+  .nav button[aria-current="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .view { margin-top: 18px; }
+  .view .console-body { gap: 18px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .tile { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--panel-2); }
+  .tile .k { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-soft); }
+  .tile .v { font-family: var(--head); font-weight: 600; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .chip { font-size: .8rem; font-weight: 600; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .chips input, .fgrid input, .fgrid select { font-family: var(--body); font-size: .88rem; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--panel); color: var(--ink); min-width: 0; }
+  .chips input { margin-left: auto; width: 220px; max-width: 100%; }
+  .tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: .84rem; }
+  .tbl th { text-align: left; font-family: var(--head); font-size: .7rem; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-soft); background: var(--panel-2); padding: 9px 12px; white-space: nowrap; }
+  .tbl td { padding: 9px 12px; border-top: 1px solid var(--line); vertical-align: top; }
+  .tbl td.num, .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tbl tr.row { cursor: pointer; } .tbl tr.row:hover td { background: var(--panel-2); }
+  .tbl .sub { color: var(--ink-soft); font-size: .76rem; }
+  .st { font-size: .72rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; text-transform: capitalize; white-space: nowrap; }
+  .st-active { background: var(--ok-soft); color: var(--ok); } .st-default { background: var(--warn-soft); color: var(--warn); }
+  .st-suspended { background: var(--danger-soft); color: var(--danger); } .st-pending { background: var(--accent-soft); color: var(--accent); }
+  .st-closed { background: var(--panel-2); color: var(--ink-soft); border: 1px solid var(--line); }
+  .detail { background: var(--panel-2); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px 14px; }
+  .fgrid label { display: flex; flex-direction: column; gap: 5px; font-size: .76rem; font-weight: 600; color: var(--ink-soft); }
+  .fgrid label.check { flex-direction: row; align-items: center; gap: 8px; font-size: .86rem; color: var(--ink); }
+  .okbox { border: 1px solid var(--ok); background: var(--ok-soft); border-radius: 12px; padding: 14px; }
+  .okbox code { font-family: ui-monospace, Menlo, monospace; font-size: 1.3rem; font-weight: 700; letter-spacing: .04em; }
+  .perms { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; }
+  .perms label { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+  button.act.small { padding: 5px 10px; font-size: .76rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="masthead">
+    <h1>Locker Control</h1>
+    <span class="sub">EMI device locker: retailer admin driving a live customer phone</span>
+  </div>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--ok)"></i> Unlocked / healthy</span>
+    <span><i class="dot" style="background:var(--warn)"></i> Overdue</span>
+    <span><i class="dot" style="background:var(--danger)"></i> Locked / restricted</span>
+    <span style="opacity:.8">Live: every control calls the server, and the phone on the right is a real client of the device API. Phones are locked only by you, never automatically.</span>
+  </div>
+
+  <div class="nav" id="nav" hidden>
+    <button data-view="control" aria-current="true">Control</button>
+    <button data-view="customers">Customers</button>
+    <button data-view="new">New account</button>
+    <button data-view="team">Team</button>
+  </div>
+
+  <div class="stage" id="stage">
+    <section class="console" aria-label="Retailer admin">
+      <div class="console-top">
+        <span class="tag" id="roleTag">● Retailer Admin</span>
+        <select id="devSel" aria-label="Device" hidden></select>
+        <button class="mini" id="btnNew" hidden>New test device</button>
+        <span class="device-sub" id="storeName" style="margin-left:auto"></span>
+        <button class="mini" id="btnLogout" hidden>Sign out</button>
+      </div>
+      <div class="console-body">
+        <form class="login" id="loginCard" hidden>
+          <div class="device-name">Sign in</div>
+          <input id="lgEmail" type="text" placeholder="Admin email" autocomplete="username" aria-label="Admin email">
+          <input id="lgPass" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
+          <button class="act primary" type="submit">Sign in</button>
+          <div class="err" id="lgErr"></div>
+        </form>
+        <div class="hint" id="emptyHint" hidden>No devices yet. Click "New test device" to create a financed phone (10 × ₹2,000, three instalments overdue), then activate it on the phone to the right.</div>
+        <div class="err" id="topErr"></div>
+
+        <div id="controls" hidden style="display:flex;flex-direction:column;gap:16px">
+          <div class="device-card">
+            <div class="device-row">
+              <div>
+                <div class="device-name" id="devName"></div>
+                <div class="device-sub" id="devSub"></div>
+              </div>
+              <span class="status-pill" id="statusPill"></span>
+            </div>
+            <div class="emi">
+              <div><div class="k">Outstanding</div><div class="v" id="outVal"></div></div>
+              <div><div class="k">Overdue</div><div class="v" id="overVal"></div></div>
+              <div><div class="k">Plan</div><div class="v" id="planVal"></div></div>
+            </div>
+            <div class="ackline" id="ackLine"></div>
+          </div>
+
+          <div id="gated" style="display:flex;flex-direction:column;gap:16px">
+          <div class="group">
+            <h3>Lock &amp; collection</h3>
+            <div class="group-inner">
+              <div class="btnrow">
+                <button class="act danger" id="btnLock">Lock device</button>
+                <button class="act ghost-ok" id="btnUnlock">Unlock</button>
+                <button class="act" id="btnPaid">Mark instalment paid, auto-unlock</button>
+              </div>
+              <div class="hint">Lock state is server-authoritative: it survives reboot and re-asserts on the phone.</div>
+            </div>
+          </div>
+
+          <div class="group">
+            <h3>Reminders &amp; messaging</h3>
+            <div class="group-inner">
+              <div class="btnrow">
+                <button class="act" id="btnRemind">Send reminder</button>
+                <button class="act" id="btnAlarm">Sound alarm</button>
+              </div>
+              <div class="msg-row">
+                <input id="msgInput" type="text" aria-label="Lock screen message">
+                <button class="act primary" id="btnMsg">Set message</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="group">
+            <h3>App blocking</h3>
+            <div class="group-inner">
+              <div class="grid2" id="appToggles"></div>
+              <div class="hint">Phone, Settings and the Locker app are a protected list, never blockable.</div>
+            </div>
+          </div>
+
+          <div class="group">
+            <h3>Device restrictions</h3>
+            <div class="group-inner"><div class="grid2" id="restrictToggles"></div></div>
+          </div>
+
+          <div class="group">
+            <h3>Offline &amp; location</h3>
+            <div class="group-inner">
+              <div class="btnrow">
+                <button class="act" id="btnSms">Send signed SMS lock (offline)</button>
+                <button class="act primary" id="btnLoc">Request location</button>
+              </div>
+              <div class="smsout hint" id="smsOut"></div>
+              <div class="locmap" id="locMap"></div>
+              <div class="loc-out" id="locOut"></div>
+              <div class="hint" id="locHist"></div>
+            </div>
+          </div>
+          </div>
+
+          <div class="group">
+            <h3>Client app removal</h3>
+            <div class="group-inner">
+              <div class="hint" id="relState"></div>
+              <div class="btnrow"><button class="act danger" id="btnRelease">Release phone &amp; allow uninstall</button></div>
+              <div class="hint">Releasing lifts every control and lets the customer uninstall the client app. Only the super admin, or a team member the super admin has given this access, can do it.</div>
+            </div>
+          </div>
+
+          <div class="group">
+            <h3>Control check</h3>
+            <div class="group-inner">
+              <div class="checks" id="checks"></div>
+              <div class="hint">A control turns green only when the phone itself confirms it: an acked command, a delivered notification, or the state it reports back.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="phone-bay">
+      <div class="phone">
+        <div class="notch"></div>
+        <div class="screen" id="screen">
+          <div class="statusbar"><span id="clock">9:41</span><span><span id="locDot" hidden>📍 </span><span id="netIc">📶</span> 🔋 84%</span></div>
+          <div class="notifs" id="notifs"></div>
+          <div class="home" id="home">
+            <div class="home-greet" id="greet">Customer phone</div>
+            <div class="apps" id="apps"></div>
+            <div class="dock" id="dock"></div>
+          </div>
+          <div id="formLayer"></div>
+          <div id="lockLayer"></div>
+          <div id="ptoastLayer"></div>
+          <div id="mirrorLayer"></div>
+        </div>
+      </div>
+      <div class="ptools" id="ptools" hidden>
+        <button id="ptAir" aria-pressed="false">Airplane mode</button>
+        <button id="ptBoot">Reboot phone</button>
+        <button id="ptSim">Change SIM</button>
+        <button id="ptForget">Forget client</button>
+      </div>
+      <div class="caption" id="caption"></div>
+    </div>
+  </div>
+
+  <section class="console view" id="viewCustomers" hidden>
+    <div class="console-top"><span class="tag">● Customers</span><span class="device-sub" style="margin-left:auto">EMIs received, balance and status of every customer</span></div>
+    <div class="console-body">
+      <div class="tiles" id="custTiles"></div>
+      <div class="chips" id="custChips"></div>
+      <div class="err" id="custErr"></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr>
+        <th>Customer</th><th>Phone · IMEI</th><th>Status</th><th class="num">Loan taken</th><th class="num">EMI</th>
+        <th class="num">EMIs paid</th><th class="num">EMIs balance</th><th class="num">Received</th><th class="num">Outstanding</th>
+      </tr></thead><tbody id="custBody"></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="console view" id="viewNew" hidden>
+    <div class="console-top"><span class="tag">● New account</span><span class="device-sub" style="margin-left:auto">Customer, phone and EMI plan in one step</span></div>
+    <div class="console-body">
+      <div class="group"><h3>Customer</h3><div class="group-inner"><div class="fgrid">
+        <label id="naStoreWrap">Store<select id="naStore"></select></label>
+        <label>Full name<input id="naName" autocomplete="off"></label>
+        <label>Mobile number<input id="naPhone" inputmode="numeric" placeholder="10 digits"></label>
+        <label>PAN<input id="naPan" placeholder="ABCDE1234F" maxlength="10" autocomplete="off" style="text-transform:uppercase"></label>
+        <label>Aadhaar number<input id="naAadhaar" inputmode="numeric" placeholder="12 digits" maxlength="14" autocomplete="off"></label>
+        <label>Address<input id="naAddress" autocomplete="off"></label>
+      </div></div></div>
+      <div class="group"><h3>Phone</h3><div class="group-inner"><div class="fgrid">
+        <label>Model<input id="naModel" placeholder="e.g. Redmi Note 13"></label>
+        <label>IMEI<input id="naImei" inputmode="numeric" placeholder="15 digits (dial *#06#)" maxlength="15"></label>
+      </div></div></div>
+      <div class="group"><h3>EMI generator</h3><div class="group-inner">
+        <div class="fgrid">
+          <label>Phone price (₹)<input id="naPrice" inputmode="decimal" value="40000"></label>
+          <label>Advance paid (₹)<input id="naDown" inputmode="decimal" value="10000"></label>
+          <label>Interest rate (% a year)<input id="naRate" inputmode="decimal" value="0"></label>
+          <label>Interest method<select id="naType"><option value="reducing">Reducing balance</option><option value="flat">Flat rate</option></select></label>
+          <label>Number of EMIs (months)<input id="naMonths" inputmode="numeric" value="10"></label>
+          <label>Processing fee (₹)<input id="naFee" inputmode="decimal" value="0"></label>
+          <label>First EMI counted from<input id="naStart" type="date"></label>
+          <label class="check"><input type="checkbox" id="naFeeFin"> Add the fee to the loan instead of collecting it now</label>
+        </div>
+        <div class="tiles" id="naTiles"></div>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th><th>Due date</th><th class="num">EMI</th><th class="num">Principal</th><th class="num">Interest</th><th class="num">Balance after</th></tr></thead><tbody id="naChart"></tbody></table></div>
+        <div class="hint">The phone is never locked automatically. When an EMI is late, lock it yourself from Control.</div>
+      </div></div>
+      <div class="err" id="naErr"></div>
+      <div class="btnrow"><button class="act primary" id="naCreate">Create account &amp; activation code</button></div>
+      <div id="naDone"></div>
+    </div>
+  </section>
+
+  <section class="console view" id="viewTeam" hidden>
+    <div class="console-top"><span class="tag">● Team</span><span class="device-sub" style="margin-left:auto">Who can sign in, and what each member may do</span></div>
+    <div class="console-body">
+      <div class="err" id="teamErr"></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Member</th><th>Role</th><th>Store</th><th>Extra access</th><th></th></tr></thead><tbody id="teamBody"></tbody></table></div>
+      <div class="group"><h3>Add a member</h3><div class="group-inner">
+        <div class="fgrid">
+          <label>Name<input id="tmName" autocomplete="off"></label>
+          <label>Login (email or username)<input id="tmEmail" autocomplete="off"></label>
+          <label>Password (8+ characters)<input id="tmPass" type="password" autocomplete="new-password"></label>
+          <label id="tmRoleWrap">Role<select id="tmRole"><option value="staff">Staff</option><option value="retailer">Store admin</option></select></label>
+          <label id="tmStoreWrap">Store<select id="tmStore"></select></label>
+        </div>
+        <div class="btnrow"><button class="act primary" id="tmAdd">Add member</button></div>
+      </div></div>
+    </div>
+  </section>
+
+  <div class="footnote">
+    <b>What makes it real.</b> When locked as Device Owner the phone pins to the lock screen (kiosk): Home and Recents are disabled and only the dialer stays reachable for emergencies. Blocked apps are OS-suspended, not hidden. Restrictions map to Android's own <i>DISALLOW_*</i> user restrictions. Nothing reaches a phone until the customer has read the loan and acknowledged these controls by name; that record is kept with the device. The phone here is "client 2": a browser client using the same device API as the Android app, or a mirror of the Android phone once that is the one activated.
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
+  var rupee = function (paise) { var p = Math.round(paise || 0); return '₹' + (p / 100).toLocaleString('en-IN', p % 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {}); };
+  var sameSet = function (a, b) { a = (a || []).slice().sort(); b = (b || []).slice().sort(); return a.join('|') === b.join('|'); };
+  var store = {
+    get: function (k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    del: function (k) { try { localStorage.removeItem(k); } catch (e) {} }
+  };
+
+  function http(method, url, body, token) {
+    var h = {};
+    if (body !== undefined) h['content-type'] = 'application/json';
+    if (token) h.authorization = 'Bearer ' + token;
+    return fetch(url, { method: method, headers: h, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) })
+      .then(function (r) {
+        return r.text().then(function (t) {
+          var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {}
+          if (!r.ok) { var err = new Error((j && j.error) || ('HTTP ' + r.status)); err.status = r.status; throw err; }
+          return j;
+        });
+      });
+  }
+  var adm = function (method, path, body) { return http(method, '/api/admin' + path, body); };
+
+  var RESTRICTIONS = [
+    { id: 'wifiConfig', nm: 'Wi-Fi config', ic: '📶' }, { id: 'usbTransfer', nm: 'USB transfer', ic: '🔌' },
+    { id: 'appInstall', nm: 'App install', ic: '📥' }, { id: 'uninstall', nm: 'Uninstall apps', ic: '🗑️' },
+    { id: 'factoryReset', nm: 'Factory reset', ic: '♻️', danger: true }, { id: 'safeBoot', nm: 'Safe boot', ic: '🛟', danger: true },
+    { id: 'devOptions', nm: 'Developer options', ic: '🧪' }
+  ];
+  // The simulated phone's home screen. Packages are the real ones, so the same policy works on Android.
+  var APPS = [
+    { id: 'phone', nm: 'Phone', ic: '📞', pkg: 'com.android.dialer', sys: true },
+    { id: 'messages', nm: 'Messages', ic: '💬', pkg: 'com.google.android.apps.messaging' },
+    { id: 'camera', nm: 'Camera', ic: '📷', cam: true },
+    { id: 'instagram', nm: 'Instagram', ic: '📸', pkg: 'com.instagram.android' },
+    { id: 'facebook', nm: 'Facebook', ic: '📘', pkg: 'com.facebook.katana' },
+    { id: 'whatsapp', nm: 'WhatsApp', ic: '🟢', pkg: 'com.whatsapp' },
+    { id: 'youtube', nm: 'YouTube', ic: '▶️', pkg: 'com.google.android.youtube' },
+    { id: 'chrome', nm: 'Chrome', ic: '🌐', pkg: 'com.android.chrome' },
+    { id: 'maps', nm: 'Maps', ic: '🗺️', pkg: 'com.google.android.apps.maps' },
+    { id: 'gallery', nm: 'Gallery', ic: '🖼️', pkg: 'com.google.android.apps.photos' },
+    { id: 'settings', nm: 'Settings', ic: '⚙️', pkg: 'com.android.settings', sys: true },
+    { id: 'locker', nm: 'Locker', ic: '🔐', pkg: 'com.locker.locker_app', loan: true }
+  ];
+  var DOCK = ['phone', 'messages', 'chrome', 'camera'];
+  var ICON = {}; APPS.forEach(function (a) { if (a.pkg) ICON[a.pkg] = a.ic; });
+
+  // ------------------------------------------------------------------ admin side
+  // ?device=<id> opens the page on that device, so each client can have its own tab.
+  var urlDev = Number(new URLSearchParams(location.search).get('device'));
+  var admin = null, devices = [], sel = urlDev || store.get('lc_sel'), dev = null;
+  var policy = { blockedPackages: [], cameraDisabled: false }, apps = [], cmds = [], notes = [], locs = [], keys = [];
+  var asked = {}, passed = {}, toggleSig = '', msgDirty = false, refreshing = false;
+
+  function setAdmin(a) { admin = a; LC.profile = a; if (LC.onAuth) LC.onAuth(); }
+  var LC = window.LC = { esc: esc, rupee: rupee, adm: adm, profile: null, refresh: function () { return refresh(); },
+    select: function (id) { sel = id; store.set('lc_sel', id); asked = {}; passed = {}; toggleSig = ''; msgDirty = false; phone.switched(); refresh(); } };
+  function fail(e) { $('topErr').textContent = e && e.message ? e.message : String(e); if (e && e.status === 401) { setAdmin(null); render(); } }
+  function ok() { $('topErr').textContent = ''; }
+
+  function refresh() {
+    if (!admin || refreshing) return Promise.resolve();
+    refreshing = true;
+    return adm('GET', '/devices').then(function (list) {
+      devices = list;
+      if (!devices.some(function (d) { return d.id === sel; })) sel = devices.length ? devices[devices.length - 1].id : null;
+      dev = devices.filter(function (d) { return d.id === sel; })[0] || null;
+      if (!dev) return null;
+      var p = '/devices/' + dev.id;
+      return Promise.all([adm('GET', p + '/app-policy'), adm('GET', p + '/apps'), adm('GET', p + '/commands'),
+        adm('GET', p + '/notifications'), adm('GET', p + '/locations'),
+        dev.enrolled ? Promise.resolve(keys) : adm('GET', '/license-keys')]).then(function (r) {
+        policy = r[0]; apps = r[1]; cmds = r[2]; notes = r[3]; locs = r[4]; keys = r[5];
+      });
+    }).then(function () { render(); }).catch(fail).then(function () { refreshing = false; });
+  }
+  // After any action: refresh the console and make the phone poll straight away.
+  function kick() { refresh(); phone.poll(); setTimeout(function () { phone.poll(); refresh(); }, 700); setTimeout(refresh, 1800); }
+  function act(fn) { return function () { ok(); try { Promise.resolve(fn()).then(kick).catch(fail); } catch (e) { fail(e); } }; }
+
+  function blockable() {
+    return apps.filter(function (a) { return a.blockable && !a.system; }).slice(0, 12);
+  }
+  function buildToggles() {
+    var list = blockable();
+    var sig = (dev ? dev.id : '') + ':' + list.map(function (a) { return a.package; }).join(',');
+    if (sig === toggleSig) return;
+    toggleSig = sig;
+    var wrap = $('appToggles'); wrap.innerHTML = '';
+    var mk = function (label, ic, aria, on) {
+      var row = document.createElement('div'); row.className = 'toggle';
+      row.innerHTML = '<span class="lbl"><span class="ic">' + ic + '</span>' + esc(label) + '</span>';
+      var sw = document.createElement('button'); sw.className = 'sw'; sw.setAttribute('aria-pressed', 'false'); sw.setAttribute('aria-label', aria);
+      sw.onclick = act(on); row.appendChild(sw); wrap.appendChild(row); return sw;
+    };
+    list.forEach(function (a) {
+      mk(a.label || a.package, ICON[a.package] || '📦', 'Block ' + (a.label || a.package), function () {
+        var cur = policy.blockedPackages.slice(), i = cur.indexOf(a.package);
+        if (i >= 0) cur.splice(i, 1); else cur.push(a.package);
+        asked.apps = Date.now();
+        return adm('POST', '/devices/' + dev.id + '/app-policy', { blockedPackages: cur, cameraDisabled: policy.cameraDisabled });
+      }).dataset.pkg = a.package;
+    });
+    mk('Camera', '📷', 'Block Camera', function () {
+      asked.apps = Date.now();
+      return adm('POST', '/devices/' + dev.id + '/app-policy', { blockedPackages: policy.blockedPackages, cameraDisabled: !policy.cameraDisabled });
+    }).dataset.cam = '1';
+    if (!list.length) { var h = document.createElement('div'); h.className = 'hint'; h.textContent = 'Apps appear here once the phone reports what is installed.'; wrap.appendChild(h); }
+  }
+  (function buildRestrictions() {
+    var wrap = $('restrictToggles');
+    RESTRICTIONS.forEach(function (r) {
+      var row = document.createElement('div'); row.className = 'toggle';
+      row.innerHTML = '<span class="lbl"><span class="ic">' + r.ic + '</span>' + r.nm + '</span>';
+      var sw = document.createElement('button'); sw.className = 'sw' + (r.danger ? ' danger' : '');
+      sw.setAttribute('aria-pressed', 'false'); sw.setAttribute('aria-label', 'Restrict ' + r.nm); sw.dataset.rid = r.id;
+      sw.onclick = act(function () {
+        var map = {}; RESTRICTIONS.forEach(function (x) { map[x.id] = !!dev.restrictions[x.id]; });
+        map[r.id] = !map[r.id]; asked.restr = Date.now();
+        return adm('POST', '/devices/' + dev.id + '/restrictions', map);
+      });
+      row.appendChild(sw); wrap.appendChild(row);
+    });
+  })();
+
+  function ago(iso) {
+    if (!iso) return 'never';
+    var s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+    return s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : new Date(iso).toLocaleString();
+  }
+  function checks() {
+    var a = dev.applied || {}, activeR = RESTRICTIONS.map(function (r) { return r.id; }).filter(function (k) { return dev.restrictions[k]; });
+    var cmd = function (id) { return cmds.filter(function (c) { return c.id === id; })[0]; };
+    var acked = function (k) { return asked[k] && cmd(asked[k]) && cmd(asked[k]).status === 'acked'; };
+    var note = notes.filter(function (n) { return n.id === asked.remind; })[0];
+    var fresh = dev.reported_at && asked.apps && new Date(dev.reported_at).getTime() >= asked.apps;
+    var freshR = dev.reported_at && asked.restr && new Date(dev.reported_at).getTime() >= asked.restr;
+    var rows = [
+      ['Loan acknowledged', true, dev.acknowledged],
+      ['Lock', asked.lock, dev.locked && dev.reported_locked === 1 && acked('lock')],
+      ['Unlock', asked.unlock, !dev.locked && dev.reported_locked === 0 && acked('unlock')],
+      ['Paid, auto-unlock', asked.paid, !!asked.paid, asked.paidNote],
+      ['Reminder', asked.remind, note && note.status === 'delivered'],
+      ['Alarm', asked.alarm, acked('alarm')],
+      ['Lock message', asked.msg, acked('msg')],
+      ['App blocking', asked.apps, fresh && sameSet(a.blockedPackages, policy.blockedPackages) && !!a.cameraDisabled === !!policy.cameraDisabled],
+      ['Restrictions', asked.restr, freshR && sameSet(a.restrictions, activeR)],
+      ['SMS lock (offline)', asked.sms, dev.reported_locked === 1 && a.lockSource === 'sms'],
+      ['Location', asked.loc, locs.length && new Date(locs[0].at).getTime() >= asked.loc]
+    ];
+    $('checks').innerHTML = rows.map(function (r, i) {
+      // Once the phone has confirmed a control it stays confirmed, even after the state moves on.
+      if (r[2] && i > 0) passed[r[0]] = r[3] || true;
+      if (passed[r[0]] && !r[2]) { r[2] = true; r[3] = passed[r[0]] === true ? null : passed[r[0]]; }
+      var st = r[2] ? 'pass' : r[1] ? 'wait' : '';
+      var txt = r[2] ? (r[3] || 'confirmed by phone') : r[1] ? 'waiting for phone' : 'not tried';
+      return '<div class="chk ' + st + '"><i></i>' + r[0] + '<small>' + esc(txt) + '</small></div>';
+    }).join('');
+  }
+
+  function renderLoc() {
+    if (!locs.length) {
+      $('locMap').innerHTML = '<span class="empty">No fix yet. Click "Request location" to pull the phone\'s position.</span>';
+      $('locOut').textContent = 'Location: ' + (asked.loc ? 'requested, waiting for the phone' : 'not requested');
+      $('locHist').textContent = ''; return;
+    }
+    var c = locs[0];
+    var pins = locs.slice(0, 8).reverse().map(function (l, i, arr) {
+      var x = Math.max(8, Math.min(92, 50 + (l.lng - c.lng) * 1400)), y = Math.max(10, Math.min(90, 50 - (l.lat - c.lat) * 1400));
+      var last = i === arr.length - 1;
+      return '<span class="pin" style="left:' + x.toFixed(1) + '%;top:' + y.toFixed(1) + '%;' + (last ? '' : 'opacity:.35;animation:none') + '"></span>';
+    }).join('');
+    $('locMap').innerHTML = pins + '<span class="maptag">Last fix ' + esc(ago(c.at)) + '</span>';
+    $('locOut').textContent = '📍 ' + c.lat.toFixed(4) + ', ' + c.lng.toFixed(4) + (c.accuracy != null ? '  ·  ±' + Math.round(c.accuracy) + 'm' : '');
+    $('locHist').textContent = locs.length + ' fix' + (locs.length === 1 ? '' : 'es') + ' stored (server keeps the latest 50).';
+  }
+
+  function render() {
+    var authed = !!admin;
+    $('loginCard').hidden = authed;
+    $('btnLogout').hidden = !authed; $('devSel').hidden = !authed || !devices.length;
+    $('btnNew').hidden = !authed || admin.role !== 'super';
+    $('roleTag').textContent = '● ' + (!authed ? 'Retailer Admin' : admin.role === 'super' ? 'Super Admin' : admin.role === 'staff' ? 'Retailer Staff' : 'Retailer Admin');
+    $('emptyHint').hidden = !authed || devices.length > 0;
+    $('controls').hidden = !dev; $('controls').style.display = dev ? 'flex' : 'none';
+    $('storeName').textContent = dev ? (dev.retailerName || '') : '';
+    var s = $('devSel');
+    var opts = devices.map(function (d) { return '<option value="' + d.id + '">#' + d.id + ' ' + esc(d.model || 'Device') + (d.customerName ? ' · ' + esc(d.customerName) : '') + '</option>'; }).join('');
+    if (s.dataset.sig !== opts) { s.innerHTML = opts; s.dataset.sig = opts; }
+    if (dev) s.value = String(dev.id);
+    phone.render();
+    if (!dev) return;
+
+    var live = phone.live();
+    $('devName').textContent = dev.model || 'Device';
+    $('devSub').textContent = 'Device #' + dev.id + ' · ' + (!dev.enrolled ? 'not activated' : dev.deviceOwner ? 'Device Owner' : live ? 'Web client 2' : 'not Device Owner') +
+      ' · ' + (dev.online ? 'online' : dev.enrolled ? 'offline, seen ' + ago(dev.online_last_seen) : 'offline');
+    if (dev.imei) $('devSub').textContent += ' · IMEI ' + dev.imei;
+    $('relState').textContent = dev.released ? 'Released' + (dev.enrolled ? ': waiting for the phone to confirm.' : '. The client app can be uninstalled.')
+      : !dev.enrolled ? 'Not activated yet.'
+      : dev.uninstallProtected ? 'Uninstall protection is ON: the phone is Device Owner, so the customer cannot remove the client app.'
+      : 'Uninstall protection is OFF: this phone is not Device Owner' + (dev.adminActive ? ' (device admin is active, so Android asks to deactivate it first).' : ', so Android lets the customer uninstall the app.');
+    $('btnRelease').disabled = dev.released || admin.capabilities.indexOf('release_device') < 0;
+    var pill = $('statusPill'), smsLocked = !dev.locked && dev.reported_locked === 1 && dev.applied && dev.applied.lockSource === 'sms';
+    if (dev.locked) { pill.className = 'status-pill pill-locked'; pill.textContent = dev.reported_locked === 1 ? '● Locked' : '● Locking…'; }
+    else if (smsLocked) { pill.className = 'status-pill pill-locked'; pill.textContent = '● Locked by SMS'; }
+    else if (dev.reported_locked === 1) { pill.className = 'status-pill pill-warn'; pill.textContent = '● Unlocking…'; }
+    else { pill.className = 'status-pill pill-ok'; pill.textContent = '● Unlocked'; }
+    var L = dev.loan;
+    $('outVal').textContent = L ? rupee(L.outstanding) : 'no plan';
+    $('outVal').className = 'v' + (L && L.overdueCount > 0 ? ' v-over' : '');
+    $('overVal').textContent = L ? L.overdueCount + (L.overdueCount === 1 ? ' month' : ' months') : '-';
+    $('overVal').className = 'v' + (L && L.overdueCount > 0 ? ' v-over' : '');
+    $('planVal').textContent = L ? L.months + ' × ' + rupee(L.instalmentAmount) : '-';
+    var ack = $('ackLine');
+    if (dev.acknowledged) {
+      ack.className = 'ackline ack-yes';
+      ack.textContent = '✓ Loan and device controls acknowledged by ' + dev.customerName + ' on ' + new Date(dev.acknowledgedAt).toLocaleString();
+    } else {
+      var k = keys.filter(function (x) { return x.device_id === dev.id && x.status !== 'activated'; })[0];
+      ack.className = 'ackline ack-no';
+      ack.innerHTML = 'Waiting for the customer to acknowledge the loan. Controls stay off until then.' + (k ? ' Activation code: <code>' + esc(k.key) + '</code>' : '');
+    }
+    $('gated').className = dev.acknowledged && !dev.released ? '' : 'locked-out';
+    $('btnUnlock').disabled = !(dev.locked || dev.reported_locked === 1);
+    $('btnPaid').disabled = !L || !L.outstanding;
+    if (!msgDirty && document.activeElement !== $('msgInput')) $('msgInput').value = dev.lock_message || '';
+    buildToggles();
+    $('appToggles').querySelectorAll('.sw').forEach(function (sw) {
+      var on = sw.dataset.cam ? policy.cameraDisabled : policy.blockedPackages.indexOf(sw.dataset.pkg) >= 0;
+      sw.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    $('restrictToggles').querySelectorAll('.sw').forEach(function (sw) { sw.setAttribute('aria-pressed', dev.restrictions[sw.dataset.rid] ? 'true' : 'false'); });
+    renderLoc(); checks();
+  }
+
+  var P = function () { return '/devices/' + dev.id; };
+  $('btnLock').onclick = act(function () { return adm('POST', P() + '/lock').then(function (r) { asked.lock = r.commandId; }); });
+  $('btnUnlock').onclick = act(function () { return adm('POST', P() + '/unlock').then(function (r) { asked.unlock = r.commandId; }); });
+  $('btnPaid').onclick = act(function () {
+    return adm('GET', P() + '/instalments').then(function (rows) {
+      var next = rows.filter(function (i) { return !i.paid_at; })[0];
+      if (!next) throw new Error('Nothing left to pay');
+      return adm('POST', '/instalments/' + next.id + '/pay').then(function (r) {
+        asked.paid = Date.now(); asked.paidNote = '#' + next.seq + ' paid' + (r.autoUnlocked ? ', auto-unlocked' : '');
+        if (r.autoUnlocked) asked.unlock = null;
+      });
+    });
+  });
+  $('btnRemind').onclick = act(function () {
+    var L = dev.loan, due = L && L.overdueAmount ? rupee(L.overdueAmount) + ' overdue. Please pay to avoid lock.' : 'Please pay your pending EMI.';
+    return adm('POST', P() + '/remind', { title: 'Payment reminder', body: due }).then(function (r) { asked.remind = r.notificationId; });
+  });
+  $('btnAlarm').onclick = act(function () { return adm('POST', P() + '/alarm').then(function (r) { asked.alarm = r.commandId; }); });
+  $('msgInput').addEventListener('input', function () { msgDirty = true; });
+  $('btnMsg').onclick = act(function () {
+    return adm('POST', P() + '/message', { lockMessage: $('msgInput').value }).then(function (r) { asked.msg = r.commandId; msgDirty = false; });
+  });
+  $('btnSms').onclick = act(function () {
+    return adm('POST', P() + '/sms-command', { cmd: 'LOCK' }).then(function (r) {
+      asked.sms = Date.now();
+      if (phone.live()) { $('smsOut').textContent = 'Delivered to client 2 as an SMS: ' + r.text; return phone.receiveSms(r.text); }
+      $('smsOut').textContent = 'Send this text as an SMS to the phone' + (dev.phone_number ? ' (' + dev.phone_number + ')' : '') + ': ' + r.text;
+    });
+  });
+  $('btnRelease').onclick = function () {
+    if (!confirm('Release ' + (dev.model || 'this phone') + '? Every control is lifted and the customer can uninstall the client app. This cannot be undone from here.')) return;
+    act(function () { return adm('POST', P() + '/release'); })();
+  };
+  $('btnLoc').onclick = act(function () { return adm('POST', P() + '/locate').then(function () { asked.loc = Date.now() - 1500; }); });
+  $('devSel').onchange = function () { sel = Number(this.value); store.set('lc_sel', sel); asked = {}; passed = {}; toggleSig = ''; msgDirty = false; $('smsOut').textContent = ''; phone.switched(); refresh(); };
+  $('btnLogout').onclick = function () { http('POST', '/api/admin/logout').catch(function () {}).then(function () { setAdmin(null); devices = []; dev = null; render(); }); };
+  $('loginCard').onsubmit = function (e) {
+    e.preventDefault(); $('lgErr').textContent = '';
+    http('POST', '/api/admin/login', { email: $('lgEmail').value.trim(), password: $('lgPass').value })
+      .then(function () { return adm('GET', '/profile'); })
+      .then(function (a) { setAdmin(a); $('lgPass').value = ''; return refresh(); })
+      .catch(function (err) { $('lgErr').textContent = err.message; });
+  };
+  $('btnNew').onclick = act(function () {
+    var d = new Date(); d.setUTCMonth(d.getUTCMonth() - 3); d.setUTCDate(d.getUTCDate() - 1);
+    var name = 'Test Mobiles Pvt Ltd', phoneNo = '18001234567';
+    return adm('GET', '/retailers').then(function (rs) {
+      var rt = rs.filter(function (r) { return r.name === name; })[0];
+      return rt || adm('POST', '/retailers', { name: name, phone: phoneNo });
+    }).then(function (rt) { return adm('POST', '/license-keys', { retailerId: rt.id, count: 1 }); })
+      .then(function (ks) {
+        return adm('POST', '/devices', { licenseKey: ks[0].key, imei: '', model: 'Pixel 7 (test)', phoneNumber: '',
+          lockMessage: 'Please clear your overdue EMI to unlock.', contactNumber: phoneNo });
+      }).then(function (nd) {
+        sel = nd.id; store.set('lc_sel', sel); asked = {}; passed = {}; toggleSig = '';
+        return adm('POST', '/devices/' + nd.id + '/plan', { totalPrice: 2500000, downPayment: 500000, instalmentAmount: 200000, months: 10, startDate: d.toISOString().slice(0, 10) });
+      }).then(function () { phone.switched(); });
+  });
+
+  // ------------------------------------------------------------------ client 2: the phone
+  var phone = (function () {
+    var sess = null, c = null, released = false, busy = false, air = false, form = null, sheet = null, lastAlarm = 0, seen = {};
+    var blank = function () { return { locked: false, lockedBy: null, message: 'EMI overdue', contact: '', blocked: [], camera: false, restr: {}, notifs: [], loan: null, hold: false, synced: false }; };
+    var key = function () { return 'lc_client_' + sel; };
+    var dapi = function (method, path, body) { return http(method, '/api/device' + path, body, sess.token); };
+    var save = function () { if (sess) store.set(key(), sess); };
+
+    function toast(txt) {
+      $('ptoastLayer').innerHTML = '<div class="ptoast">' + esc(txt) + '</div>';
+      clearTimeout(toast.t); toast.t = setTimeout(function () { $('ptoastLayer').innerHTML = ''; }, 2400);
+    }
+    function shake() { var ph = document.querySelector('.phone'); ph.classList.remove('shake'); void ph.offsetWidth; ph.classList.add('shake'); }
+    function notify(n) { c.notifs.push(n); if (c.notifs.length > 3) c.notifs.shift(); }
+    function label(pkg) { var a = APPS.filter(function (x) { return x.pkg === pkg; })[0]; return a ? a.nm : pkg; }
+
+    function switched() { sess = sel ? store.get(key()) : null; c = blank(); form = null; sheet = null; seen = {}; air = false; render(); if (sess) poll(); }
+    function live() { return !!sess; }
+
+    function applyCommand(cmd) {
+      var p = cmd.payload || {};
+      if (cmd.type === 'LOCK') { c.locked = true; c.hold = false; c.lockedBy = p.reason === 'overdue' ? 'auto' : 'admin'; if (p.message) c.message = p.message; }
+      else if (cmd.type === 'UNLOCK') { c.locked = false; c.hold = false; c.lockedBy = null; toast(p.reason === 'paid' ? 'Payment received. Device unlocked' : 'Device unlocked'); }
+      else if (cmd.type === 'SET_MESSAGE') { if (p.lockMessage) c.message = p.lockMessage; if (typeof p.contactNumber === 'string') c.contact = p.contactNumber; toast('Lock message updated'); }
+      else if (cmd.type === 'ALARM') { lastAlarm = Date.now(); notify({ title: 'Locate alarm', body: 'Your financier triggered an alarm.', alarm: true }); shake(); }
+      else if (cmd.type === 'RELEASE') { c = blank(); released = true; toast('Released by your financier. The app can be uninstalled.'); }
+      else if (cmd.type === 'REMIND') { notify({ title: p.title || 'Payment reminder', body: p.body || '' }); }
+      else if (cmd.type === 'PING' && p.locate) {
+        var lat = +(19.0760 + (Math.random() - 0.5) * 0.02).toFixed(6), lng = +(72.8777 + (Math.random() - 0.5) * 0.02).toFixed(6);
+        return dapi('POST', '/location', { lat: lat, lng: lng, accuracy: Math.round(8 + Math.random() * 22) })
+          .then(function () { $('locDot').hidden = false; toast('📍 Location shared with financier'); });
+      }
+      return Promise.resolve();
+    }
+    function applyState(s) {
+      var desired = c.hold ? c.locked : s.locked === true;
+      if (desired && !c.locked) c.lockedBy = c.lockedBy || 'admin';
+      if (!desired) c.lockedBy = null;
+      c.locked = desired;
+      if (s.lockMessage) c.message = s.lockMessage;
+      if (typeof s.contact === 'string') c.contact = s.contact;
+      var nb = Array.isArray(s.blockedPackages) ? s.blockedPackages : [], nc = s.cameraDisabled === true, nr = s.restrictions || {};
+      if (c.synced) {
+        nb.forEach(function (p) { if (c.blocked.indexOf(p) < 0) toast(label(p) + ' suspended by your financier'); });
+        c.blocked.forEach(function (p) { if (nb.indexOf(p) < 0) toast(label(p) + ' restored'); });
+        if (nc !== c.camera) toast(nc ? 'Camera suspended by your financier' : 'Camera restored');
+        RESTRICTIONS.forEach(function (r) { if (!!nr[r.id] !== !!c.restr[r.id]) toast(r.nm + (nr[r.id] ? ' disabled by admin' : ' allowed')); });
+      }
+      c.blocked = nb; c.camera = nc; c.restr = nr; c.loan = s.loan || null; c.synced = true;
+      if (s.alarm === true && Date.now() - lastAlarm > 60000) { lastAlarm = Date.now(); notify({ title: 'Locate alarm', body: 'Your financier triggered an alarm.', alarm: true }); shake(); }
+      var chain = Promise.resolve();
+      (s.pendingNotifications || []).forEach(function (n) {
+        chain = chain.then(function () {
+          if (!seen[n.id]) { seen[n.id] = 1; notify({ title: n.title, body: n.body }); }
+          return dapi('POST', '/notifications/' + n.id + '/ack', {}).catch(function () {});
+        });
+      });
+      return chain;
+    }
+    function report() {
+      return dapi('POST', '/status', { locked: c.locked, deviceOwner: false, appVersion: 'client2-web', sim: sess.simId,
+        applied: { blockedPackages: c.blocked, cameraDisabled: c.camera, lockSource: c.locked ? c.lockedBy : null, lockMessage: c.message,
+          restrictions: Object.keys(c.restr).filter(function (k) { return c.restr[k]; }) } });
+    }
+    function poll() {
+      if (!sess || busy || air) return Promise.resolve();
+      busy = true;
+      return dapi('GET', '/commands').then(function (list) {
+        var chain = Promise.resolve();
+        (list || []).forEach(function (cmd) {
+          chain = chain.then(function () { return applyCommand(cmd); })
+            .then(function () { return dapi('POST', '/commands/' + cmd.id + '/ack', { ok: true, detail: 'client2' }); });
+        });
+        return chain;
+      }).then(function () { return dapi('GET', '/state'); }).then(applyState).then(report)
+        .catch(function (e) { if (e.status === 401) { store.del(key()); sess = null; c = blank(); } })
+        .then(function () { if (released) { released = false; store.del(key()); sess = null; } })
+        .then(function () { busy = false; render(); });
+    }
+
+    // Offline path: verify LOCKER:<cmd>:<ts>:<sig> with the secret only this client holds. No server call.
+    function hex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+    function receiveSms(text) {
+      var parts = String(text).split(':'), enc = new TextEncoder();
+      if (!sess || !sess.smsSecret || parts.length !== 4 || parts[0] !== 'LOCKER' || !/^\d+$/.test(parts[2])) { toast('SMS ignored: not a valid command'); return Promise.resolve(); }
+      if (!window.crypto || !crypto.subtle) { toast('SMS check needs https or localhost'); return Promise.resolve(); }
+      return crypto.subtle.digest('SHA-256', enc.encode(sess.smsSecret)).then(function (d) {
+        return crypto.subtle.importKey('raw', enc.encode(hex(d)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      }).then(function (k) { return crypto.subtle.sign('HMAC', k, enc.encode(parts[1] + ':' + parts[2])); }).then(function (sig) {
+        var ts = Number(parts[2]), now = Math.floor(Date.now() / 1000);
+        if (hex(sig) !== parts[3].toLowerCase()) return toast('SMS rejected: bad signature');
+        if (ts <= (sess.lastSmsTs || 0) || ts < now - 86400 || ts > now + 300) return toast('SMS rejected: replayed or expired');
+        sess.lastSmsTs = ts; save();
+        c.locked = parts[1] === 'LOCK'; c.lockedBy = c.locked ? 'sms' : null; c.hold = true;
+        toast('Signed SMS verified. ' + (c.locked ? 'Locked offline' : 'Unlocked offline'));
+        render();
+        if (!air) return report().catch(function () {});
+      });
+    }
+
+    function isBlocked(a) { return a.cam ? c.camera : c.blocked.indexOf(a.pkg) >= 0; }
+    function tap(a) {
+      if (!sess) return;
+      if (c.locked) return toast('Device locked. Apps are unavailable');
+      if (isBlocked(a)) return toast(a.nm + ' is suspended by your financier');
+      if (a.loan) return openLoan();
+      toast('Opening ' + a.nm + '…');
+    }
+    function openLoan() {
+      dapi('GET', '/agreement').then(function (a) { sheet = a; render(); }).catch(function (e) { toast(e.message); });
+    }
+    function buildHome() {
+      var mk = function (a, dock) {
+        var el = document.createElement('div'); el.className = 'app'; el.dataset.id = a.id;
+        el.innerHTML = '<div class="ico">' + a.ic + '</div>' + (dock ? '' : '<div class="nm">' + a.nm + '</div>');
+        el.onclick = function () { tap(a); }; return el;
+      };
+      APPS.forEach(function (a) { $('apps').appendChild(mk(a)); });
+      DOCK.forEach(function (id) { $('dock').appendChild(mk(APPS.filter(function (x) { return x.id === id; })[0], true)); });
+    }
+
+    function loanBox(L) {
+      if (!L) return '<div class="box">No EMI plan is attached to this device yet.</div>';
+      return '<div class="box"><b>Your loan</b>' +
+        '<div class="kv"><span>Phone price</span><span>' + rupee(L.totalPrice) + '</span></div>' +
+        '<div class="kv"><span>Down payment</span><span>' + rupee(L.downPayment) + '</span></div>' +
+        '<div class="kv"><span>Instalments</span><span>' + L.months + ' × ' + rupee(L.instalmentAmount) + '</span></div>' +
+        '<div class="kv"><span>Outstanding</span><span>' + rupee(L.outstanding) + '</span></div>' +
+        (L.overdueCount ? '<div class="kv"><span>Overdue now</span><span style="color:#d83a3a">' + rupee(L.overdueAmount) + ' (' + L.overdueCount + ')</span></div>' : '') +
+        (L.nextDue ? '<div class="kv"><span>Next due</span><span>' + esc(L.nextDue) + '</span></div>' : '') + '</div>';
+    }
+    function controlsBox(list, title) {
+      return '<div class="box"><b>' + title + '</b><ul>' + (list || []).map(function (x) { return '<li>' + esc(x.label) + '</li>'; }).join('') + '</ul></div>';
+    }
+    function renderForm() {
+      var L = $('formLayer');
+      if (sheet) {
+        var a = sheet.acknowledgement;
+        L.innerHTML = '<div class="pform"><h2>My loan</h2>' + loanBox(sheet.loan) +
+          (a ? '<div class="box"><b>Your acknowledgement</b><div class="kv"><span>Signed by</span><span>' + esc(a.customerName) + '</span></div>' +
+            '<div class="kv"><span>On</span><span>' + esc(new Date(a.agreedAt).toLocaleString()) + '</span></div>' +
+            '<div class="kv"><span>Terms</span><span>' + esc(a.termsVersion) + '</span></div></div>' : '') +
+          controlsBox(sheet.controls, 'What your financier can do') +
+          '<div class="box"><b>Instalments</b>' + sheet.instalments.map(function (i) {
+            return '<div class="kv"><span>#' + i.seq + ' · ' + esc(i.dueDate) + '</span><span>' + rupee(i.amount) + (i.paid ? ' ✓' : '') + '</span></div>'; }).join('') + '</div>' +
+          '<button class="go" id="pfClose">Close</button></div>';
+        $('pfClose').onclick = function () { sheet = null; render(); };
+        return;
+      }
+      if (sess || !dev || dev.enrolled) { L.innerHTML = ''; return; }
+      var k = keys.filter(function (x) { return x.device_id === dev.id && x.status !== 'activated'; })[0];
+      if (!form) form = { step: 1, code: k ? k.key : '', name: '', agreed: false, err: '', preview: null };
+      if (form.step === 1) {
+        if (!form.code && k) form.code = k.key;
+        L.innerHTML = '<div class="pform"><div class="steps">Step 1 of 2 · Activate</div><h2>Set up this phone</h2>' +
+          '<div>Enter the activation code your retailer gave you.</div>' +
+          '<input type="text" id="pfCode" placeholder="LK-XXXXXXXXXX" value="' + esc(form.code) + '" aria-label="Activation code">' +
+          '<button class="go" id="pfNext">Continue</button><div class="perr">' + esc(form.err) + '</div></div>';
+        $('pfCode').oninput = function () { form.code = this.value; };
+        $('pfNext').onclick = function () {
+          form.err = '';
+          http('POST', '/api/device/enrol-preview', { licenseKey: form.code.trim() })
+            .then(function (p) { form.preview = p; form.step = 2; render(); })
+            .catch(function (e) { form.err = e.message; render(); });
+        };
+        return;
+      }
+      var p = form.preview;
+      L.innerHTML = '<div class="pform"><div class="steps">Step 2 of 2 · Acknowledge</div><h2>Loan acknowledgement</h2>' +
+        '<div>This ' + esc(p.model || 'phone') + ' is financed by <b>' + esc(p.retailer) + '</b>.</div>' + loanBox(p.loan) +
+        controlsBox(p.controls, 'Until the loan is repaid, the financier can') +
+        '<input type="text" id="pfName" placeholder="Your full name (signature)" value="' + esc(form.name) + '" aria-label="Your full name">' +
+        '<label class="agree"><input type="checkbox" id="pfAgree"' + (form.agreed ? ' checked' : '') + '><span>I have read the above and acknowledge that this device is under my financier\'s control until the loan is repaid.</span></label>' +
+        '<button class="go" id="pfGo">Acknowledge &amp; activate</button><button class="link" id="pfBack">Back</button>' +
+        '<div class="perr">' + esc(form.err) + '</div><div style="color:#5a6479">Terms ' + esc(p.termsVersion) + '</div></div>';
+      var sync = function () { $('pfGo').disabled = !(form.agreed && form.name.trim()); }; sync();
+      $('pfName').oninput = function () { form.name = this.value; sync(); };
+      $('pfAgree').onchange = function () { form.agreed = this.checked; sync(); };
+      $('pfBack').onclick = function () { form.step = 1; form.err = ''; render(); };
+      $('pfGo').onclick = function () {
+        $('pfGo').disabled = true;
+        http('POST', '/api/device/enrol', { licenseKey: form.code.trim(), imei: '', model: p.model || 'Web client 2', phoneNumber: '',
+          consent: { agreed: true, customerName: form.name.trim(), signatureText: form.name.trim() } })
+          .then(function (r) {
+            sel = r.deviceId; store.set('lc_sel', sel);
+            sess = { token: r.deviceToken, smsSecret: r.smsSecret, lastSmsTs: 0, simId: 'sim-' + Math.random().toString(36).slice(2, 10) };
+            save(); c = blank(); c.message = r.lockMessage || c.message; c.contact = r.contactNumber || ''; form = null;
+            return dapi('POST', '/apps', { apps: APPS.filter(function (a) { return a.pkg; }).map(function (a) { return { package: a.pkg, label: a.nm, system: !!a.sys }; }) });
+          }).then(function () { toast('Phone activated'); kick(); })
+          .catch(function (e) { if (form) { form.err = e.message; } render(); });
+      };
+    }
+
+    function render() {
+      if (!c) c = blank();
+      var mirror = !sess && dev && dev.enrolled, v = c;
+      if (mirror) {
+        var a = dev.applied || {};
+        v = { locked: dev.reported_locked === 1, lockedBy: a.lockSource || 'admin', message: a.lockMessage || dev.lock_message || '', blocked: a.blockedPackages || policy.blockedPackages,
+          camera: a.cameraDisabled != null ? a.cameraDisabled : policy.cameraDisabled, notifs: [], loan: dev.loan };
+      }
+      $('ptools').hidden = !sess;
+      $('ptAir').setAttribute('aria-pressed', air ? 'true' : 'false');
+      $('netIc').textContent = air ? '✈️' : '📶';
+      $('greet').textContent = sess ? 'Customer phone' : mirror ? (dev.model || 'Customer phone') : admin ? 'Customer phone' : 'Sign in on the left';
+      $('caption').textContent = sess ? 'Client 2: a browser client of the real device API, activated with the customer\'s acknowledgement. It polls every 2 seconds.'
+        : mirror ? 'Mirror of the Android phone: this shows what the phone last reported to the server.'
+        : 'Activate the selected device here to start client 2, or activate it from the Android app to mirror that phone.';
+      $('mirrorLayer').innerHTML = mirror ? '<div class="mirror-tag">MIRROR · reported ' + esc(ago(dev.reported_at)) + (dev.appVersion ? ' · app ' + esc(dev.appVersion) : '') + '</div>' : '';
+      document.querySelectorAll('.app').forEach(function (el) {
+        var a = APPS.filter(function (x) { return x.id === el.dataset.id; })[0];
+        var b = a.cam ? v.camera : (v.blocked || []).indexOf(a.pkg) >= 0;
+        el.classList.toggle('blocked', !!b);
+      });
+      $('notifs').innerHTML = (v.notifs || []).slice(-3).map(function (n) {
+        return '<div class="notif' + (n.alarm ? ' shake' : '') + '"><div class="t">' + (n.alarm ? '🚨 ' : '🔔 ') + esc(n.title) + '</div><div class="b">' + esc(n.body) + '</div></div>';
+      }).join('');
+      renderForm();
+      if (v.locked && !sheet) {
+        var src = v.lockedBy === 'sms' ? 'Locked via SMS' : v.lockedBy === 'auto' ? 'Auto-locked: EMI overdue' : v.lockedBy === 'offline' ? 'Offline self-lock' : 'Locked by retailer';
+        var due = v.loan ? (v.loan.overdueAmount || v.loan.outstanding) : 0;
+        $('lockLayer').innerHTML = '<div class="lock"><div class="lock-source">' + src + '</div><div class="shield">🔒</div><h2>Device Locked</h2>' +
+          '<div class="lock-msg">' + esc(v.message) + '</div>' + (v.loan ? '<div class="due">Amount due<b>' + rupee(due) + '</b></div>' : '') +
+          '<button class="call" id="callBtn">📞 Call support</button><div class="kiosk-note">Home &amp; Recents disabled. Only emergency calling is allowed.</div></div>';
+        $('callBtn').onclick = function () { toast('Dialer open' + (c.contact ? ': ' + c.contact : '') + '. Emergency calling always allowed'); };
+      } else { $('lockLayer').innerHTML = ''; }
+    }
+
+    $('ptAir').onclick = function () { air = !air; toast(air ? 'Airplane mode on: no server contact' : 'Back online'); render(); if (!air) { c.hold = c.hold && c.locked; poll(); } };
+    $('ptBoot').onclick = function () { var m = c.message; c = blank(); c.message = m; seen = {}; render(); toast('Rebooting…'); setTimeout(function () { poll(); refresh(); }, 600); };
+    $('ptSim').onclick = function () { sess.simId = 'sim-' + Math.random().toString(36).slice(2, 10); save(); toast('SIM changed'); kick(); };
+    $('ptForget').onclick = function () { store.del(key()); sess = null; c = blank(); render(); toast('Client removed from this browser'); };
+
+    buildHome();
+    return { render: render, poll: poll, live: live, switched: switched, receiveSms: receiveSms };
+  })();
+
+  function tick() { var d = new Date(); $('clock').textContent = d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  tick(); setInterval(tick, 30000);
+  setInterval(function () { phone.poll(); }, 2000);
+  setInterval(refresh, 3000);
+  render();
+  adm('GET', '/profile').then(function (a) { setAdmin(a); return refresh(); }).then(function () { phone.switched(); })
+    .catch(function () { setAdmin(null); render(); });
+})();
+</script>
+<script>
+(function () {
+  'use strict';
+  var LC = window.LC, $ = function (id) { return document.getElementById(id); };
+  var esc = LC.esc, rupee = LC.rupee, adm = LC.adm;
+  var paise = function (id) { return Math.round(Number(String($(id).value).replace(/,/g, '')) * 100); };
+  var can = function (a) { return LC.profile && LC.profile.capabilities.indexOf(a) >= 0; };
+  var view = 'control', stores = [];
+  var VIEWS = { control: 'stage', customers: 'viewCustomers', 'new': 'viewNew', team: 'viewTeam' };
+
+  function show(v) {
+    view = v;
+    Object.keys(VIEWS).forEach(function (k) { $(VIEWS[k]).hidden = k !== v; });
+    $('nav').querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-current', b.dataset.view === v ? 'true' : 'false'); });
+    if (v === 'customers') loadCustomers();
+    if (v === 'new') initNew();
+    if (v === 'team') loadTeam();
+  }
+  $('nav').querySelectorAll('button').forEach(function (b) { b.onclick = function () { show(b.dataset.view); }; });
+
+  LC.onAuth = function () {
+    var p = LC.profile;
+    $('nav').hidden = !p;
+    if (!p) return show('control');
+    $('nav').querySelector('[data-view=new]').hidden = !(can('create_device') && can('create_plan'));
+    $('nav').querySelector('[data-view=team]').hidden = !can('manage_admins');
+    (p.role === 'super' ? adm('GET', '/retailers') : Promise.resolve([])).then(function (rs) { stores = rs; }).catch(function () {});
+  };
+
+  // ------------------------------------------------------------ customers
+  var filter = '', query = '', openId = null, qTimer = null;
+  var LABEL = { '': 'All', active: 'Active', 'default': 'Default', suspended: 'Suspended', pending: 'Not activated', closed: 'Closed' };
+  function loadCustomers() {
+    var qs = [];
+    if (filter) qs.push('status=' + encodeURIComponent(filter));
+    if (query) qs.push('q=' + encodeURIComponent(query));
+    return adm('GET', '/customers' + (qs.length ? '?' + qs.join('&') : '')).then(function (r) {
+      $('custErr').textContent = '';
+      var t = r.totals;
+      $('custTiles').innerHTML = [['Customers', r.counts.all], ['Loan given', rupee(t.loanAmount)], ['Received', rupee(t.paidAmount)],
+        ['Outstanding', rupee(t.outstanding)], ['Overdue now', rupee(t.overdueAmount)]]
+        .map(function (x) { return '<div class="tile"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div></div>'; }).join('');
+      var had = document.activeElement && document.activeElement.id === 'custQ';
+      $('custChips').innerHTML = Object.keys(LABEL).map(function (k) {
+        return '<button class="chip" data-f="' + k + '" aria-pressed="' + (filter === k) + '">' + LABEL[k] + ' · ' + (k ? r.counts[k] : r.counts.all) + '</button>';
+      }).join('') + '<input id="custQ" placeholder="Search name, phone or IMEI" aria-label="Search customers" value="' + esc(query) + '">';
+      $('custChips').querySelectorAll('.chip').forEach(function (c) { c.onclick = function () { filter = c.dataset.f; loadCustomers(); }; });
+      $('custQ').oninput = function () { query = this.value.trim(); clearTimeout(qTimer); qTimer = setTimeout(loadCustomers, 300); };
+      if (had) { $('custQ').focus(); $('custQ').setSelectionRange(query.length, query.length); }
+      $('custBody').innerHTML = r.customers.length ? r.customers.map(function (c) {
+        var d = c.devices[0] || {}, L = d.loan || {}, T = c.totals;
+        return '<tr class="row" data-id="' + c.id + '"><td><b>' + esc(c.name) + '</b><div class="sub">' + esc(c.retailerName || '') + ' · PAN ' + esc(c.pan || '-') + ' · Aadhaar ' + esc(c.aadhaar || '-') + '</div></td>' +
+          '<td>' + esc(c.phone || '') + '<div class="sub">' + esc(d.model || '') + ' · ' + esc(d.imei || '') + '</div></td>' +
+          '<td><span class="st st-' + c.status + '">' + LABEL[c.status] + '</span></td>' +
+          '<td class="num">' + rupee(T.loanAmount) + '</td><td class="num">' + (L.instalmentAmount ? rupee(L.instalmentAmount) : '-') + '</td>' +
+          '<td class="num">' + T.emisPaid + '</td><td class="num">' + T.emisBalance + (T.emisOverdue ? '<div class="sub" style="color:var(--danger)">' + T.emisOverdue + ' overdue</div>' : '') + '</td>' +
+          '<td class="num">' + rupee(T.paidAmount) + '</td><td class="num">' + rupee(T.outstanding) + '</td></tr>' +
+          (openId === c.id ? '<tr><td colspan="9" style="padding:0"><div class="detail" id="custDetail">Loading…</div></td></tr>' : '');
+      }).join('') : '<tr><td colspan="9" class="sub" style="padding:18px">No customers' + (filter || query ? ' match this filter.' : ' yet. Create one under New account.') + '</td></tr>';
+      $('custBody').querySelectorAll('tr.row').forEach(function (tr) {
+        tr.onclick = function () { var id = Number(tr.dataset.id); openId = openId === id ? null : id; loadCustomers(); };
+      });
+      if (openId) return loadDetail();
+    }).catch(function (e) { $('custErr').textContent = e.message; });
+  }
+  function loadDetail() {
+    return adm('GET', '/customers/' + openId).then(function (c) {
+      var box = $('custDetail'); if (!box) return;
+      var T = c.totals;
+      box.innerHTML = '<div class="tiles">' + [['Loan taken', rupee(T.loanAmount)], ['Advance paid', rupee(T.advancePaid)], ['Processing fee', rupee(T.processingFees)],
+        ['Interest', rupee(T.interest)], ['Total to repay', rupee(T.repayable)], ['Received so far', rupee(T.paidAmount)], ['Balance', rupee(T.outstanding)]]
+        .map(function (x) { return '<div class="tile"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div></div>'; }).join('') + '</div>' +
+        c.devices.map(function (d) {
+          var L = d.loan || {};
+          return '<div><b>' + esc(d.model || 'Phone') + '</b> <span class="sub">IMEI ' + esc(d.imei || '-') + ' · ' +
+            (d.released ? 'released' : d.enrolled ? (d.deviceOwner ? 'activated, Device Owner' : 'activated, not Device Owner') : 'not activated' + (d.enrolCode ? ' · activation code <b>' + esc(d.enrolCode) + '</b>' : '')) +
+            (L.annualRatePct ? ' · ' + L.annualRatePct + '% ' + (L.interestType === 'flat' ? 'flat' : 'reducing') : ' · zero interest') + '</span> ' +
+            '<button class="act small" data-open="' + d.id + '">Open in Control</button>' +
+            (can('view_kyc') ? ' <button class="act small" data-kyc="1">Show PAN &amp; Aadhaar</button> <span class="sub" id="kycOut"></span>' : '') + '</div>' +
+            '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th><th>Due date</th><th class="num">EMI</th><th class="num">Principal</th><th class="num">Interest</th><th>Status</th><th></th></tr></thead><tbody>' +
+            d.instalments.map(function (i) {
+              return '<tr><td>' + i.seq + '</td><td>' + esc(i.dueDate) + '</td><td class="num">' + rupee(i.amount) + '</td><td class="num">' + (i.principal != null ? rupee(i.principal) : '-') + '</td><td class="num">' + (i.interest != null ? rupee(i.interest) : '-') + '</td>' +
+                '<td>' + (i.paidAt ? '<span class="st st-active">Received ' + esc(i.paidAt.slice(0, 10)) + '</span>' : i.overdue ? '<span class="st st-suspended">Overdue</span>' : '<span class="st st-closed">Due</span>') + '</td>' +
+                '<td class="num">' + (i.paidAt ? '<button class="act small" data-unpay="' + i.id + '">Undo</button>' : '<button class="act small ghost-ok" data-pay="' + i.id + '" data-seq="' + i.seq + '" data-amt="' + i.amount + '">EMI received</button>') + '</td></tr>';
+            }).join('') + '</tbody></table></div>';
+        }).join('');
+      var after = function (p) { p.then(function () { loadCustomers(); LC.refresh(); }).catch(function (e) { $('custErr').textContent = e.message; }); };
+      box.querySelectorAll('[data-pay]').forEach(function (b) { b.onclick = function () {
+        if (confirm('Mark EMI #' + b.dataset.seq + ' (' + rupee(Number(b.dataset.amt)) + ') as received from ' + c.name + '?')) after(adm('POST', '/instalments/' + b.dataset.pay + '/pay'));
+      }; });
+      box.querySelectorAll('[data-unpay]').forEach(function (b) { b.onclick = function () { if (confirm('Undo this EMI received entry?')) after(adm('POST', '/instalments/' + b.dataset.unpay + '/unpay')); }; });
+      box.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { LC.select(Number(b.dataset.open)); show('control'); }; });
+      box.querySelectorAll('[data-kyc]').forEach(function (b) { b.onclick = function () {
+        adm('GET', '/customers/' + c.id + '/kyc').then(function (k) { $('kycOut').textContent = 'PAN ' + k.pan + ' · Aadhaar ' + k.aadhaar + ' (this view is logged)'; })
+          .catch(function (e) { $('custErr').textContent = e.message; });
+      }; });
+    });
+  }
+
+  // ------------------------------------------------------------ new account + EMI generator
+  var qt = null, inited = false;
+  function planBody() {
+    return { price: paise('naPrice'), downPayment: paise('naDown'), annualRatePct: Number($('naRate').value) || 0, interestType: $('naType').value,
+      months: parseInt($('naMonths').value, 10) || 0, processingFee: paise('naFee'), feeFinanced: $('naFeeFin').checked, startDate: $('naStart').value };
+  }
+  function requote() {
+    adm('POST', '/emi/quote', planBody()).then(function (q) {
+      $('naErr').textContent = '';
+      $('naTiles').innerHTML = [['Loan amount', rupee(q.principal)], ['Monthly EMI', rupee(q.emi)], ['Total interest', rupee(q.interestTotal)],
+        ['Total to repay', rupee(q.totalRepayable)], ['Collect now', rupee(q.upfront)], ['Customer pays in all', rupee(q.totalCost)]]
+        .map(function (x) { return '<div class="tile"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div></div>'; }).join('');
+      $('naChart').innerHTML = q.rows.map(function (r) {
+        return '<tr><td>' + r.seq + '</td><td>' + r.dueDate + '</td><td class="num">' + rupee(r.amount) + '</td><td class="num">' + rupee(r.principal) + '</td><td class="num">' + rupee(r.interest) + '</td><td class="num">' + rupee(r.balance) + '</td></tr>';
+      }).join('');
+    }).catch(function (e) { $('naTiles').innerHTML = ''; $('naChart').innerHTML = ''; $('naErr').textContent = e.message; });
+  }
+  function initNew() {
+    $('naStoreWrap').hidden = LC.profile.role !== 'super';
+    $('naStore').innerHTML = stores.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + '</option>'; }).join('');
+    if (!$('naStart').value) $('naStart').value = new Date().toISOString().slice(0, 10);
+    if (!inited) {
+      inited = true;
+      ['naPrice', 'naDown', 'naRate', 'naType', 'naMonths', 'naFee', 'naFeeFin', 'naStart'].forEach(function (id) {
+        $(id).addEventListener('input', function () { clearTimeout(qt); qt = setTimeout(requote, 250); });
+      });
+    }
+    requote();
+  }
+  $('naCreate').onclick = function () {
+    $('naErr').textContent = ''; $('naDone').innerHTML = '';
+    if (LC.profile.role === 'super' && !stores.length) { $('naErr').textContent = 'Create a store first (Admin panel, Retailers).'; return; }
+    adm('POST', '/accounts', { retailerId: Number($('naStore').value) || undefined,
+      customer: { name: $('naName').value, phone: $('naPhone').value, pan: $('naPan').value, aadhaar: $('naAadhaar').value, address: $('naAddress').value },
+      device: { model: $('naModel').value, imei: $('naImei').value }, plan: planBody() })
+      .then(function (r) {
+        $('naDone').innerHTML = '<div class="okbox"><div>Account created for <b>' + esc($('naName').value.trim()) + '</b>. Activation code:</div>' +
+          '<div style="margin:8px 0"><code>' + esc(r.enrolCode) + '</code></div>' +
+          '<div>On the customer\'s phone: install the client app from <a href="/downloads" target="_blank" rel="noopener">' + esc(location.origin) + '/downloads</a>, open it, enter this code, and let the customer read and acknowledge the loan.</div>' +
+          '<div class="btnrow" style="margin-top:10px"><button class="act primary" id="naOpen">Open in Control</button><button class="act" id="naAgain">Add another</button></div></div>';
+        $('naOpen').onclick = function () { LC.select(r.deviceId); show('control'); };
+        $('naAgain').onclick = function () { ['naName', 'naPhone', 'naPan', 'naAadhaar', 'naAddress', 'naModel', 'naImei'].forEach(function (id) { $(id).value = ''; }); $('naDone').innerHTML = ''; $('naName').focus(); };
+        ['naPan', 'naAadhaar'].forEach(function (id) { $(id).value = ''; });
+        LC.refresh();
+      }).catch(function (e) { $('naErr').textContent = e.message; });
+  };
+
+  // ------------------------------------------------------------ team
+  var PERM = { release_device: 'Remove client app from a phone', view_kyc: 'See full PAN / Aadhaar', create_device: 'Create accounts', create_plan: 'Create EMI plans / undo EMI',
+    set_app_policy: 'Block apps', set_restrictions: 'Device restrictions', sms_command: 'Offline SMS lock', all_retailers: 'All stores' };
+  function loadTeam() {
+    var sup = LC.profile.role === 'super';
+    $('tmRoleWrap').hidden = !sup; $('tmStoreWrap').hidden = !sup;
+    $('tmStore').innerHTML = '<option value="">My own team (all stores)</option>' + stores.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + '</option>'; }).join('');
+    return adm('GET', '/admins').then(function (list) {
+      $('teamErr').textContent = '';
+      $('teamBody').innerHTML = list.map(function (a) {
+        var store = stores.filter(function (s) { return s.id === a.retailer_id; })[0];
+        var perms = a.role === 'super' ? '<span class="sub">Everything</span>' : sup ? '<div class="perms">' + Object.keys(PERM).map(function (k) {
+          return '<label><input type="checkbox" data-admin="' + a.id + '" data-perm="' + k + '"' + (a.permissions.indexOf(k) >= 0 ? ' checked' : '') + '>' + PERM[k] + '</label>'; }).join('') + '</div>'
+          : '<span class="sub">' + (a.permissions.map(function (k) { return PERM[k]; }).join(', ') || 'None') + '</span>';
+        return '<tr><td><b>' + esc(a.name || a.email) + '</b><div class="sub">' + esc(a.email) + '</div></td><td>' + (a.role === 'super' ? 'Super admin' : a.role === 'retailer' ? 'Store admin' : 'Staff') + '</td>' +
+          '<td>' + esc(store ? store.name : a.role === 'super' ? 'All' : a.retailer_id ? '#' + a.retailer_id : 'All (own team)') + '</td><td>' + perms + '</td>' +
+          '<td class="num">' + (a.id !== LC.profile.id && (sup || a.role === 'staff') ? '<button class="act small" data-del="' + a.id + '" data-who="' + esc(a.email) + '">Remove</button>' : '') + '</td></tr>';
+      }).join('');
+      $('teamBody').querySelectorAll('[data-perm]').forEach(function (cb) { cb.onchange = function () {
+        var id = cb.dataset.admin, set = [];
+        $('teamBody').querySelectorAll('[data-admin="' + id + '"]').forEach(function (x) { if (x.checked) set.push(x.dataset.perm); });
+        adm('PUT', '/admins/' + id + '/permissions', { permissions: set }).catch(function (e) { $('teamErr').textContent = e.message; loadTeam(); });
+      }; });
+      $('teamBody').querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () {
+        if (confirm('Remove ' + b.dataset.who + '? They are signed out at once.')) adm('DELETE', '/admins/' + b.dataset.del).then(loadTeam).catch(function (e) { $('teamErr').textContent = e.message; });
+      }; });
+    }).catch(function (e) { $('teamErr').textContent = e.message; });
+  }
+  $('tmAdd').onclick = function () {
+    var body = { name: $('tmName').value, email: $('tmEmail').value, password: $('tmPass').value };
+    if (LC.profile.role === 'super') { body.role = $('tmRole').value; body.retailerId = $('tmStore').value ? Number($('tmStore').value) : null; }
+    adm('POST', '/admins', body).then(function () { ['tmName', 'tmEmail', 'tmPass'].forEach(function (id) { $(id).value = ''; }); return loadTeam(); })
+      .catch(function (e) { $('teamErr').textContent = e.message; });
+  };
+  LC.onAuth();
+})();
+</script>
+</body>
+</html>
