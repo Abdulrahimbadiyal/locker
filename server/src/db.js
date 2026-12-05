@@ -143,7 +143,7 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
   const conCols = db.prepare('PRAGMA table_info(consents)').all().map(c => c.name);
   if (!conCols.includes('ack_json')) db.exec('ALTER TABLE consents ADD COLUMN ack_json TEXT');
   // Customer accounts, IMEI binding, release
-  for (const [c, ddl] of [['customer_id', 'INTEGER'], ['reported_imei', 'TEXT'], ['released_at', 'TEXT'], ['admin_active', 'INTEGER']]) {
+  for (const [c, ddl] of [['customer_id', 'INTEGER'], ['reported_imei', 'TEXT'], ['released_at', 'TEXT'], ['admin_active', 'INTEGER'], ['permissions_json', 'TEXT']]) {
     if (!devCols.includes(c)) db.exec(`ALTER TABLE devices ADD COLUMN ${c} ${ddl}`);
   }
   // EMI generator: interest, processing fee and the principal/interest split of each instalment

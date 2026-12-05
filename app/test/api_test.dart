@@ -9,31 +9,57 @@ void main() {
     late Map body;
     final client = MockClient((req) async {
       body = jsonDecode(req.body);
-      return http.Response(jsonEncode({'deviceId': 1, 'deviceToken': 'tok', 'lockMessage': 'EMI overdue', 'contactNumber': '9'}), 200);
+      return http.Response(
+          jsonEncode({
+            'deviceId': 1,
+            'deviceToken': 'tok',
+            'lockMessage': 'EMI overdue',
+            'contactNumber': '9'
+          }),
+          200);
     });
     final api = DeviceApi('http://x', client: client);
-    final r = await api.enrol(licenseKey: 'LK', imei: '1', model: 'm', phoneNumber: '9', customerName: 'C', signatureText: 'C');
+    final r = await api.enrol(
+        licenseKey: 'LK',
+        imei: '1',
+        model: 'm',
+        phoneNumber: '9',
+        customerName: 'C',
+        signatureText: 'C');
     expect(body['consent']['agreed'], true);
     expect(r['deviceToken'], 'tok');
   });
 
   test('fetchCommands parses command list', () async {
-    final client = MockClient((req) async =>
-        http.Response(jsonEncode([{'id': 5, 'type': 'LOCK', 'payload': {'message': 'EMI overdue'}}]), 200));
-    final cmds = await DeviceApi('http://x', client: client).fetchCommands('tok');
+    final client = MockClient((req) async => http.Response(
+        jsonEncode([
+          {
+            'id': 5,
+            'type': 'LOCK',
+            'payload': {'message': 'EMI overdue'}
+          }
+        ]),
+        200));
+    final cmds =
+        await DeviceApi('http://x', client: client).fetchCommands('tok');
     expect(cmds.single.type, 'LOCK');
     expect(cmds.single.payload['message'], 'EMI overdue');
   });
 
   test('non-2xx throws ApiException', () async {
-    final client = MockClient((req) async => http.Response(jsonEncode({'error': 'bad token'}), 401));
-    expect(() => DeviceApi('http://x', client: client).fetchCommands('t'), throwsA(isA<ApiException>()));
+    final client = MockClient(
+        (req) async => http.Response(jsonEncode({'error': 'bad token'}), 401));
+    expect(() => DeviceApi('http://x', client: client).fetchCommands('t'),
+        throwsA(isA<ApiException>()));
   });
 
   test('parseState reads blockedPackages and cameraDisabled', () {
     final s = DeviceApi.parseState({
-      'locked': false, 'lockMessage': 'x', 'contact': 'y',
-      'blockedPackages': ['com.instagram.android'], 'cameraDisabled': true
+      'locked': false,
+      'lockMessage': 'x',
+      'contact': 'y',
+      'blockedPackages': ['com.instagram.android'],
+      'cameraDisabled': true
     });
     expect(s['blockedPackages'], contains('com.instagram.android'));
     expect(s['cameraDisabled'], true);
@@ -47,12 +73,16 @@ void main() {
   });
 
   test('reportApps posts the apps list', () async {
-    late Map body; late String path;
+    late Map body;
+    late String path;
     final client = MockClient((req) async {
-      body = jsonDecode(req.body); path = req.url.path;
+      body = jsonDecode(req.body);
+      path = req.url.path;
       return http.Response(jsonEncode({'ok': true}), 200);
     });
-    await DeviceApi('http://x', client: client).reportApps('tok', [{'package': 'a.b', 'label': 'A', 'system': false}]);
+    await DeviceApi('http://x', client: client).reportApps('tok', [
+      {'package': 'a.b', 'label': 'A', 'system': false}
+    ]);
     expect(path, '/api/device/apps');
     expect((body['apps'] as List).single['package'], 'a.b');
   });
@@ -66,7 +96,9 @@ void main() {
     expect((d['restrictions'] as Map)['wifiConfig'], false);
 
     final s = DeviceApi.parseState({
-      'pendingNotifications': [{'id': 3, 'title': 'T', 'body': 'B', 'kind': 'due'}],
+      'pendingNotifications': [
+        {'id': 3, 'title': 'T', 'body': 'B', 'kind': 'due'}
+      ],
       'alarm': true,
       'restrictions': {'wifiConfig': true, 'factoryReset': true},
       'offlineLockAfter': '2026-12-01T00:00:00.000Z',
@@ -78,7 +110,8 @@ void main() {
     expect(s['offlineLockAfter'], '2026-12-01T00:00:00.000Z');
   });
 
-  test('ackNotification, reportLocation and sim hit the right endpoints', () async {
+  test('ackNotification, reportLocation and sim hit the right endpoints',
+      () async {
     final seen = <String>[];
     Map? statusBody;
     final client = MockClient((req) async {
@@ -90,7 +123,11 @@ void main() {
     await api.ackNotification('t', 7);
     await api.reportLocation('t', 1.5, 2.5, 10);
     await api.reportStatus('t', locked: false, deviceOwner: true, sim: 'abc');
-    expect(seen, ['POST /api/device/notifications/7/ack', 'POST /api/device/location', 'POST /api/device/status']);
+    expect(seen, [
+      'POST /api/device/notifications/7/ack',
+      'POST /api/device/location',
+      'POST /api/device/status'
+    ]);
     expect(statusBody!['sim'], 'abc');
   });
 }

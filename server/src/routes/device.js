@@ -152,7 +152,7 @@ export function deviceRouter(db) {
   });
 
   r.post('/status', (req, res) => {
-    const { locked, deviceOwner, appVersion, sim, applied, adminActive } = req.body || {};
+    const { locked, deviceOwner, appVersion, sim, applied, adminActive, permissions } = req.body || {};
     const now = new Date().toISOString();
     if (typeof sim === 'string' && sim !== '') {
       const prev = db.prepare('SELECT last_sim FROM devices WHERE id=?').get(req.device.id).last_sim;
@@ -165,6 +165,13 @@ export function deviceRouter(db) {
     db.prepare('UPDATE devices SET reported_locked=?, reported_at=?, online_last_seen=?, device_owner=?, app_version=? WHERE id=?')
       .run(locked ? 1 : 0, now, now, deviceOwner ? 1 : 0, typeof appVersion === 'string' ? appVersion.slice(0, 40) : null, req.device.id);
     if (typeof adminActive === 'boolean') db.prepare('UPDATE devices SET admin_active=? WHERE id=?').run(adminActive ? 1 : 0, req.device.id);
+    // Runtime permission grants the phone reports, so the console can show what the app can actually do.
+    if (permissions && typeof permissions === 'object' && !Array.isArray(permissions)) {
+      const known = ['notifications', 'location', 'backgroundLocation', 'phone', 'sms', 'overlay', 'batteryUnrestricted', 'deviceAdmin', 'deviceOwner'];
+      const clean = {};
+      for (const k of known) if (typeof permissions[k] === 'boolean') clean[k] = permissions[k];
+      db.prepare('UPDATE devices SET permissions_json=? WHERE id=?').run(JSON.stringify({ ...clean, at: now }), req.device.id);
+    }
     // What the device says it has actually enforced, so the console can verify each control.
     if (applied && typeof applied === 'object' && !Array.isArray(applied)) {
       const strs = (v) => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 500) : []);

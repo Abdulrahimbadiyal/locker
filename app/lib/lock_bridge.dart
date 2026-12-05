@@ -20,29 +20,42 @@ class LockBridge {
     }
   }
 
-  Future<bool> isDeviceOwner() async => (await _ch.invokeMethod<bool>('isDeviceOwner')) ?? false;
-  Future<Map> deviceInfo() async => (await _ch.invokeMethod<Map>('deviceInfo')) ?? {};
+  Future<bool> isDeviceOwner() async =>
+      (await _ch.invokeMethod<bool>('isDeviceOwner')) ?? false;
+  Future<Map> deviceInfo() async =>
+      (await _ch.invokeMethod<Map>('deviceInfo')) ?? {};
   Future<bool> isAdminActive() async {
-    try { return (await _ch.invokeMethod<bool>('isAdminActive')) ?? false; } catch (_) { return false; }
+    try {
+      return (await _ch.invokeMethod<bool>('isAdminActive')) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   // Blocks uninstall (Device Owner) or asks the customer to enable device admin (otherwise).
   Future<void> requestDeviceAdmin() async {
-    try { await _ch.invokeMethod('requestDeviceAdmin'); } catch (_) {/* best effort */}
+    try {
+      await _ch.invokeMethod('requestDeviceAdmin');
+    } catch (_) {/* best effort */}
   }
 
   // Lifts every control and gives up Device Owner, so the app can be uninstalled.
   Future<void> release() async {
-    try { await _ch.invokeMethod('release'); } catch (_) {/* best effort */}
+    try {
+      await _ch.invokeMethod('release');
+    } catch (_) {/* best effort */}
   }
 
-  Future<void> lock(String message) => _ch.invokeMethod('lock', {'message': message});
+  Future<void> lock(String message) =>
+      _ch.invokeMethod('lock', {'message': message});
   Future<void> unlock() => _ch.invokeMethod('unlock');
 
   Future<List<Map<String, dynamic>>> listApps() async {
     try {
       final res = await _ch.invokeMethod('listInstalledApps');
-      return (res as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      return (res as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
     } catch (_) {
       return const [];
     }
@@ -50,13 +63,15 @@ class LockBridge {
 
   Future<void> applyAppPolicy(List<String> blocked, bool cameraDisabled) async {
     try {
-      await _ch.invokeMethod('applyAppPolicy', {'blocked': blocked, 'cameraDisabled': cameraDisabled});
+      await _ch.invokeMethod('applyAppPolicy',
+          {'blocked': blocked, 'cameraDisabled': cameraDisabled});
     } catch (_) {/* not device owner or unsupported: no-op */}
   }
 
   Future<void> showNotification(String title, String body) async {
     try {
-      await _ch.invokeMethod('showNotification', {'title': title, 'body': body});
+      await _ch
+          .invokeMethod('showNotification', {'title': title, 'body': body});
     } catch (_) {/* best effort */}
   }
 
@@ -68,7 +83,8 @@ class LockBridge {
 
   Future<void> applyRestrictions(Map<String, bool> restrictions) async {
     try {
-      await _ch.invokeMethod('applyRestrictions', {'restrictions': restrictions});
+      await _ch
+          .invokeMethod('applyRestrictions', {'restrictions': restrictions});
     } catch (_) {/* not device owner or unsupported: no-op */}
   }
 
@@ -88,7 +104,11 @@ class LockBridge {
       final lat = (r['lat'] as num?)?.toDouble();
       final lng = (r['lng'] as num?)?.toDouble();
       if (lat == null || lng == null) return null;
-      return {'lat': lat, 'lng': lng, 'accuracy': (r['accuracy'] as num?)?.toDouble() ?? 0.0};
+      return {
+        'lat': lat,
+        'lng': lng,
+        'accuracy': (r['accuracy'] as num?)?.toDouble() ?? 0.0
+      };
     } catch (_) {
       return null;
     }
@@ -107,14 +127,17 @@ class LockBridge {
   // the lock/location reconcile keeps running when this app is backgrounded or killed.
   Future<void> startBackgroundService(String base, String token) async {
     try {
-      await _ch.invokeMethod('startBackgroundService', {'base': base, 'token': token});
+      await _ch.invokeMethod(
+          'startBackgroundService', {'base': base, 'token': token});
     } catch (_) {/* best effort */}
   }
 
   // True when the device should self-lock because the offline deadline has passed.
   Future<bool> offlineLockCheck(int offlineLockAfterMillis) async {
     try {
-      return (await _ch.invokeMethod<bool>('offlineLockCheck', {'offlineLockAfter': offlineLockAfterMillis})) ?? false;
+      return (await _ch.invokeMethod<bool>('offlineLockCheck',
+              {'offlineLockAfter': offlineLockAfterMillis})) ??
+          false;
     } catch (_) {
       return false;
     }

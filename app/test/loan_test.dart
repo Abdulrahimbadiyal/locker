@@ -18,22 +18,47 @@ void main() {
   });
 
   test('parseState carries the loan; a missing or malformed loan is null', () {
-    final s = DeviceApi.parseState({'locked': true, 'loan': {'outstanding': 2000000, 'overdueAmount': 600000, 'overdueCount': 3,
-      'instalmentAmount': 200000, 'months': 10, 'nextDue': '2026-10-03'}});
+    final s = DeviceApi.parseState({
+      'locked': true,
+      'loan': {
+        'outstanding': 2000000,
+        'overdueAmount': 600000,
+        'overdueCount': 3,
+        'instalmentAmount': 200000,
+        'months': 10,
+        'nextDue': '2026-10-03'
+      }
+    });
     expect(s['loan']['overdueAmount'], 600000);
     expect(s['loan']['nextDue'], '2026-10-03');
     expect(s['loan']['paidCount'], 0); // absent number defaults to 0
     expect(DeviceApi.parseState({'locked': false})['loan'], isNull);
-    expect(DeviceApi.parseState({'locked': false, 'loan': 'x'})['loan'], isNull);
+    expect(
+        DeviceApi.parseState({'locked': false, 'loan': 'x'})['loan'], isNull);
   });
 
-  test('enrolPreview posts the code in the body and flattens control labels', () async {
+  test('enrolPreview posts the code in the body and flattens control labels',
+      () async {
     late http.Request seen;
     final client = MockClient((req) async {
       seen = req;
-      return http.Response(jsonEncode({'retailer': 'Test Mobiles', 'model': 'Pixel 7', 'termsVersion': 'v1',
-        'loan': {'outstanding': 2000000, 'months': 10, 'instalmentAmount': 200000},
-        'controls': [{'key': 'lock', 'label': 'Lock the device'}, {'key': 'x'}, 'junk']}), 200);
+      return http.Response(
+          jsonEncode({
+            'retailer': 'Test Mobiles',
+            'model': 'Pixel 7',
+            'termsVersion': 'v1',
+            'loan': {
+              'outstanding': 2000000,
+              'months': 10,
+              'instalmentAmount': 200000
+            },
+            'controls': [
+              {'key': 'lock', 'label': 'Lock the device'},
+              {'key': 'x'},
+              'junk'
+            ]
+          }),
+          200);
     });
     final p = await DeviceApi('http://x', client: client).enrolPreview('LK-1');
     expect(seen.url.path, '/api/device/enrol-preview');
@@ -44,33 +69,49 @@ void main() {
   });
 
   test('enrolPreview surfaces the server error', () async {
-    final client = MockClient((req) async => http.Response(jsonEncode({'error': 'unknown key'}), 400));
-    expect(() => DeviceApi('http://x', client: client).enrolPreview('bad'),
-        throwsA(isA<ApiException>().having((e) => e.message, 'message', 'unknown key')));
+    final client = MockClient((req) async =>
+        http.Response(jsonEncode({'error': 'unknown key'}), 400));
+    expect(
+        () => DeviceApi('http://x', client: client).enrolPreview('bad'),
+        throwsA(isA<ApiException>()
+            .having((e) => e.message, 'message', 'unknown key')));
   });
 
   test('reportStatus sends what the phone actually enforced', () async {
     late Map body;
-    final client = MockClient((req) async { body = jsonDecode(req.body); return http.Response('{"ok":true}', 200); });
+    final client = MockClient((req) async {
+      body = jsonDecode(req.body);
+      return http.Response('{"ok":true}', 200);
+    });
     final st = AppState()
-      ..setPolicy(blocked: ['com.instagram.android'], camera: true, restr: {'factoryReset': true, 'safeBoot': false})
+      ..setPolicy(
+          blocked: ['com.instagram.android'],
+          camera: true,
+          restr: {'factoryReset': true, 'safeBoot': false})
       ..setLocked(true, source: 'sms');
-    await DeviceApi('http://x', client: client).reportStatus('t', locked: true, deviceOwner: true, applied: st.applied());
+    await DeviceApi('http://x', client: client).reportStatus('t',
+        locked: true, deviceOwner: true, applied: st.applied());
     expect(body['applied']['blockedPackages'], ['com.instagram.android']);
     expect(body['applied']['cameraDisabled'], true);
     expect(body['applied']['restrictions'], ['factoryReset']);
     expect(body['applied']['lockSource'], 'sms');
   });
 
-  test('a phone that is not Device Owner never claims app blocks or restrictions', () {
+  test(
+      'a phone that is not Device Owner never claims app blocks or restrictions',
+      () {
     final st = AppState()
-      ..setPolicy(blocked: ['com.instagram.android'], camera: true, restr: {'factoryReset': true})
+      ..setPolicy(
+          blocked: ['com.instagram.android'],
+          camera: true,
+          restr: {'factoryReset': true})
       ..setLocked(true);
     final a = st.applied(enforced: false);
     expect(a['blockedPackages'], isEmpty);
     expect(a['cameraDisabled'], false);
     expect(a['restrictions'], isEmpty);
-    expect(a['lockSource'], 'admin'); // the lock screen itself is still shown and reported
+    expect(a['lockSource'],
+        'admin'); // the lock screen itself is still shown and reported
   });
 
   test('release wipes the session and every control from app state', () {

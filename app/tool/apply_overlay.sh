@@ -31,23 +31,45 @@ elif [ -f android/app/build.gradle ]; then
   rm -f android/app/build.gradle.bak
 fi
 
+echo "[compileSdk] Forcing compileSdk 37 (permission_handler_android)"
+if [ -f android/app/build.gradle.kts ]; then
+  sed -i.bak 's/compileSdk = flutter.compileSdkVersion/compileSdk = 37/' android/app/build.gradle.kts
+  rm -f android/app/build.gradle.kts.bak
+elif [ -f android/app/build.gradle ]; then
+  sed -i.bak 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 37/; s/compileSdk flutter.compileSdkVersion/compileSdk 37/' android/app/build.gradle
+  rm -f android/app/build.gradle.bak
+fi
+
 echo "[3/3] Injecting manifest permissions and receiver"
-if grep -q "LockerAdminReceiver" "$MANIFEST"; then
-  echo "  manifest already patched, skipping"
-else
-  python3 - "$MANIFEST" native-overlay/manifest-permissions.xml native-overlay/manifest-receiver.xml <<'PY'
+# Permissions are merged one by one, so permissions added to the overlay later
+# also reach an android/ folder that was patched by an earlier run.
+python3 - "$MANIFEST" native-overlay/manifest-permissions.xml <<'PY'
 import re, sys
-manifest, perms, receiver = sys.argv[1:4]
+manifest, perms = sys.argv[1:3]
 text = open(manifest).read()
-perms_txt = open(perms).read().rstrip("\n")
+missing = [l for l in open(perms).read().splitlines()
+           if (m := re.search(r'android:name="([^"]+)"', l)) and f'android:name="{m.group(1)}"' not in text]
+if missing:
+    text, n = re.subn(r"(<manifest\b[^>]*>)", lambda m: m.group(1) + "\n" + "\n".join(missing), text, count=1)
+    if n != 1:
+        sys.exit("manifest injection failed: no <manifest> tag")
+    open(manifest, "w").write(text)
+print("  permissions added: %d" % len(missing))
+PY
+if grep -q "LockerAdminReceiver" "$MANIFEST"; then
+  echo "  receiver already present, skipping"
+else
+  python3 - "$MANIFEST" native-overlay/manifest-receiver.xml <<'PY'
+import re, sys
+manifest, receiver = sys.argv[1:3]
+text = open(manifest).read()
 recv_txt = open(receiver).read().rstrip("\n")
-text, n1 = re.subn(r"(<manifest\b[^>]*>)", lambda m: m.group(1) + "\n" + perms_txt, text, count=1)
-text, n2 = re.subn(r"(</application>)", lambda m: recv_txt + "\n    " + m.group(1), text, count=1)
-if n1 != 1 or n2 != 1:
-    sys.exit("manifest injection failed (manifest tag: %d, application close: %d)" % (n1, n2))
+text, n = re.subn(r"(</application>)", lambda m: recv_txt + "\n    " + m.group(1), text, count=1)
+if n != 1:
+    sys.exit("manifest injection failed: no </application>")
 open(manifest, "w").write(text)
 PY
-  echo "  manifest patched"
+  echo "  receiver added"
 fi
 echo "[cleartext] Allowing cleartext HTTP (debug testing build)"
 if grep -q "usesCleartextTraffic" "$MANIFEST"; then

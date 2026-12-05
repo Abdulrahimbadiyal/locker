@@ -18,7 +18,11 @@ export function verifyAdmin(token) {
 }
 
 export function requireAdmin(req, res, next) {
-  const token = req.cookies?.locker_admin;
+  // Web console sends the JWT as an httpOnly cookie; the native admin app sends
+  // it as `Authorization: Bearer <token>`. Accept either.
+  const h = req.headers.authorization || '';
+  const bearer = h.startsWith('Bearer ') ? h.slice(7) : null;
+  const token = req.cookies?.locker_admin || bearer;
   const admin = token && verifyAdmin(token);
   if (!admin) return res.status(401).json({ error: 'unauthorized' });
   req.admin = admin;

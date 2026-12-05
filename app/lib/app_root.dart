@@ -8,6 +8,8 @@ import 'lock_bridge.dart';
 import 'enrol_screen.dart';
 import 'lock_screen.dart';
 import 'status_screen.dart';
+import 'permissions.dart';
+import 'permissions_screen.dart';
 
 class AppRoot extends StatefulWidget {
   const AppRoot({super.key});
@@ -15,12 +17,15 @@ class AppRoot extends StatefulWidget {
   State<AppRoot> createState() => _AppRootState();
 }
 
-class _AppRootState extends State<AppRoot> {
+class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   final state = AppState();
   DeviceApi api = DeviceApi(apiBase);
   final bridge = LockBridge();
+  late final Permissions perms = Permissions(bridge);
   Timer? _timer;
   bool _restoring = true;
+  bool _permsDone = false; // first-run permissions step finished once
+  bool _missingPerms = false; // a required permission is not granted right now
   String _base = apiBase;
   final Set<int> _shown = {};
   DateTime? _lastRing;
@@ -28,6 +33,7 @@ class _AppRootState extends State<AppRoot> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     state.addListener(() => setState(() {}));
     bridge.setSmsCommandListener(_applyPendingSms);
     _timer = Timer.periodic(const Duration(seconds: 10), (_) => _poll());
@@ -36,9 +42,18 @@ class _AppRootState extends State<AppRoot> {
 
   Future<void> _restoreSession() async {
     try {
-      final savedBase = await const FlutterSecureStorage().read(key: 'server_url');
-      if (savedBase != null && savedBase.isNotEmpty) { _base = savedBase; api = DeviceApi(savedBase); }
+      final savedBase =
+          await const FlutterSecureStorage().read(key: 'server_url');
+      if (savedBase != null && savedBase.isNotEmpty) {
+        _base = savedBase;
+        api = DeviceApi(savedBase);
+      }
     } catch (_) {/* storage unavailable: keep default base */}
+    try {
+      final done = await const FlutterSecureStorage().read(key: 'perms_done');
+      _permsDone = done == 'true';
+    } catch (_) {/* storage unavailable: show the permissions step */}
+    await _checkPerms();
     try {
       final t = await const FlutterSecureStorage().read(key: 'device_token');
       if (t != null && t.isNotEmpty) {
@@ -50,12 +65,18 @@ class _AppRootState extends State<AppRoot> {
     if (!mounted) return;
     setState(() => _restoring = false);
     if (state.token != null) {
-      if (state.locked) { try { await bridge.lock(state.lockMessage); } catch (_) {} }
+      if (state.locked) {
+        try {
+          await bridge.lock(state.lockMessage);
+        } catch (_) {}
+      }
       try {
         final sms = await const FlutterSecureStorage().read(key: 'sms_secret');
         if (sms != null && sms.isNotEmpty) await bridge.startSmsListener(sms);
       } catch (_) {/* best effort */}
-      try { await bridge.startBackgroundService(_base, state.token!); } catch (_) {/* best effort */}
+      try {
+        await bridge.startBackgroundService(_base, state.token!);
+      } catch (_) {/* best effort */}
       await _applyPendingSms();
       final ok = await _syncState();
       if (!ok) await _offlineCheck();
@@ -70,11 +91,15 @@ class _AppRootState extends State<AppRoot> {
       final cmd = await bridge.takePendingSmsCommand();
       if (cmd == 'LOCK') {
         state.setLocked(true, source: 'sms');
-        try { await bridge.lock(state.lockMessage); } catch (_) {}
+        try {
+          await bridge.lock(state.lockMessage);
+        } catch (_) {}
         await _persistLocked();
       } else if (cmd == 'UNLOCK') {
         state.setLocked(false);
-        try { await bridge.unlock(); } catch (_) {}
+        try {
+          await bridge.unlock();
+        } catch (_) {}
         await _persistLocked();
       }
     } catch (_) {/* best effort */}
@@ -92,7 +117,8 @@ class _AppRootState extends State<AppRoot> {
 
   Future<void> _persistLocked() async {
     try {
-      await const FlutterSecureStorage().write(key: 'locked', value: state.locked ? 'true' : 'false');
+      await const FlutterSecureStorage()
+          .write(key: 'locked', value: state.locked ? 'true' : 'false');
     } catch (_) {/* best effort */}
   }
 
@@ -113,14 +139,24 @@ class _AppRootState extends State<AppRoot> {
       state.setLocked(desired);
       state.setLoan(s['loan'] as Map<String, dynamic>?);
       try {
-        if (desired) { await bridge.lock(state.lockMessage); } else { await bridge.unlock(); }
-      } catch (_) {/* lock call failed (e.g. not device owner): still apply app policy */}
+        if (desired) {
+          await bridge.lock(state.lockMessage);
+        } else {
+          await bridge.unlock();
+        }
+      } catch (_) {
+        /* lock call failed (e.g. not device owner): still apply app policy */
+      }
       await _persistLocked();
-      final blocked = (s['blockedPackages'] as List?)?.cast<String>() ?? const <String>[];
-      final restr = s['restrictions'] is Map ? Map<String, bool>.from(s['restrictions']) : <String, bool>{};
+      final blocked =
+          (s['blockedPackages'] as List?)?.cast<String>() ?? const <String>[];
+      final restr = s['restrictions'] is Map
+          ? Map<String, bool>.from(s['restrictions'])
+          : <String, bool>{};
       await bridge.applyAppPolicy(blocked, s['cameraDisabled'] == true);
       await bridge.applyRestrictions(restr);
-      state.setPolicy(blocked: blocked, camera: s['cameraDisabled'] == true, restr: restr);
+      state.setPolicy(
+          blocked: blocked, camera: s['cameraDisabled'] == true, restr: restr);
       await _persistOfflineLockAfter(s['offlineLockAfter']);
       await _handleNotifications(t, s);
       if (s['alarm'] == true) await _ring();
@@ -131,7 +167,8 @@ class _AppRootState extends State<AppRoot> {
 
   Future<void> _persistOfflineLockAfter(dynamic v) async {
     try {
-      await const FlutterSecureStorage().write(key: 'offline_lock_after', value: v is String ? v : '');
+      await const FlutterSecureStorage()
+          .write(key: 'offline_lock_after', value: v is String ? v : '');
     } catch (_) {/* best effort */}
   }
 
@@ -139,13 +176,16 @@ class _AppRootState extends State<AppRoot> {
   Future<void> _offlineCheck() async {
     if (state.locked) return;
     try {
-      final v = await const FlutterSecureStorage().read(key: 'offline_lock_after');
+      final v =
+          await const FlutterSecureStorage().read(key: 'offline_lock_after');
       if (v == null || v.isEmpty) return;
       final when = DateTime.tryParse(v);
       if (when == null) return;
       if (await bridge.offlineLockCheck(when.millisecondsSinceEpoch)) {
         state.setLocked(true, source: 'offline');
-        try { await bridge.lock(state.lockMessage); } catch (_) {}
+        try {
+          await bridge.lock(state.lockMessage);
+        } catch (_) {}
         await _persistLocked();
       }
     } catch (_) {/* best effort */}
@@ -158,16 +198,20 @@ class _AppRootState extends State<AppRoot> {
       if (n is! Map) continue;
       final id = n['id'];
       if (id is! int || _shown.contains(id)) continue;
-      await bridge.showNotification((n['title'] ?? '').toString(), (n['body'] ?? '').toString());
+      await bridge.showNotification(
+          (n['title'] ?? '').toString(), (n['body'] ?? '').toString());
       _shown.add(id);
-      try { await api.ackNotification(t, id); } catch (_) {/* retried next poll; _shown prevents a repeat */}
+      try {
+        await api.ackNotification(t, id);
+      } catch (_) {/* retried next poll; _shown prevents a repeat */}
     }
   }
 
   // At most one alarm per minute, so a state alarm and an ALARM command do not double up.
   Future<void> _ring() async {
     final now = DateTime.now();
-    if (_lastRing != null && now.difference(_lastRing!) < const Duration(seconds: 60)) return;
+    if (_lastRing != null &&
+        now.difference(_lastRing!) < const Duration(seconds: 60)) return;
     _lastRing = now;
     await bridge.ringAlarm();
   }
@@ -175,14 +219,22 @@ class _AppRootState extends State<AppRoot> {
   Future<void> _reportLocation(String t) async {
     try {
       final loc = await bridge.readLocation();
-      if (loc != null) await api.reportLocation(t, loc['lat']!, loc['lng']!, loc['accuracy']!);
+      if (loc != null)
+        await api.reportLocation(t, loc['lat']!, loc['lng']!, loc['accuracy']!);
     } catch (_) {/* best effort */}
   }
 
   Future<void> _release() async {
     await bridge.release();
-    for (final k in const ['device_token', 'locked', 'sms_secret', 'offline_lock_after']) {
-      try { await const FlutterSecureStorage().delete(key: k); } catch (_) {/* best effort */}
+    for (final k in const [
+      'device_token',
+      'locked',
+      'sms_secret',
+      'offline_lock_after'
+    ]) {
+      try {
+        await const FlutterSecureStorage().delete(key: k);
+      } catch (_) {/* best effort */}
     }
     state.release();
   }
@@ -196,19 +248,30 @@ class _AppRootState extends State<AppRoot> {
       for (final c in cmds) {
         if (c.type == 'RELEASE') {
           // Confirm first (the token dies with this ack), then let go of the phone.
-          try { await api.ack(t, c.id, ok: true, detail: 'released'); } catch (_) {/* release anyway */}
+          try {
+            await api.ack(t, c.id, ok: true, detail: 'released');
+          } catch (_) {/* release anyway */}
           await _release();
           return;
         }
         final detail = state.applyCommand(c);
-        if (c.type == 'LOCK') { await bridge.lock(state.lockMessage); }
-        if (c.type == 'UNLOCK') { await bridge.unlock(); }
+        if (c.type == 'LOCK') {
+          await bridge.lock(state.lockMessage);
+        }
+        if (c.type == 'UNLOCK') {
+          await bridge.unlock();
+        }
         if (c.type == 'REMIND') {
           await bridge.showNotification(
-              (c.payload['title'] ?? 'Payment reminder').toString(), (c.payload['body'] ?? '').toString());
+              (c.payload['title'] ?? 'Payment reminder').toString(),
+              (c.payload['body'] ?? '').toString());
         }
-        if (c.type == 'ALARM') { await _ring(); }
-        if (c.type == 'PING' && c.payload['locate'] == true) { await _reportLocation(t); }
+        if (c.type == 'ALARM') {
+          await _ring();
+        }
+        if (c.type == 'PING' && c.payload['locate'] == true) {
+          await _reportLocation(t);
+        }
         await api.ack(t, c.id, ok: true, detail: detail);
         await _persistLocked();
       }
@@ -225,33 +288,105 @@ class _AppRootState extends State<AppRoot> {
     try {
       final owner = await bridge.isDeviceOwner();
       await api.reportStatus(t,
-          locked: state.locked, deviceOwner: owner, sim: await bridge.reportSim(),
-          applied: state.applied(enforced: owner), adminActive: owner || await bridge.isAdminActive());
+          locked: state.locked,
+          deviceOwner: owner,
+          sim: await bridge.reportSim(),
+          applied: state.applied(enforced: owner),
+          adminActive: owner || await bridge.isAdminActive(),
+          permissions: await perms.grantMap());
       await _reportLocation(t);
     } catch (_) {/* best effort */}
   }
 
   @override
-  void dispose() { _timer?.cancel(); super.dispose(); }
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  // Upgraded phones (from builds that never asked) and phones where the
+  // customer later switched a permission off are sent back to the permissions
+  // step, so the financer keeps every control the customer agreed to.
+  Future<void> _checkPerms() async {
+    bool ok;
+    try {
+      ok = await perms.blockingGranted();
+    } catch (_) {
+      ok = true; /* cannot tell: do not trap the user */
+    }
+    if (mounted) setState(() => _missingPerms = !ok);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed && !_restoring) _checkPerms();
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (_restoring) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_restoring)
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     if (state.released) return const ReleasedScreen();
-    if (state.token == null) return EnrolScreen(initialBase: _base, onEnrolled: (base, t, msg, contact) async {
-      try { await const FlutterSecureStorage().write(key: 'server_url', value: base); } catch (_) {/* best effort */}
-      setState(() { _base = base; api = DeviceApi(base); });
-      state.setSession(t, message: msg, contactNumber: contact);
-      try { await bridge.startBackgroundService(base, t); } catch (_) {/* best effort */}
-      await bridge.requestDeviceAdmin();
-      _reportApps();
-      _poll();
-    });
-    if (state.locked) {
-      return LockScreen(message: state.lockMessage, contact: state.contact, amountDue: state.amountDue, source: state.lockSource);
+    // First run: ask for every control permission before enrolment.
+    if (state.token == null && (!_permsDone || _missingPerms)) {
+      return PermissionsScreen(
+          permissions: perms,
+          onDone: () async {
+            try {
+              await const FlutterSecureStorage()
+                  .write(key: 'perms_done', value: 'true');
+            } catch (_) {/* best effort */}
+            setState(() {
+              _permsDone = true;
+              _missingPerms = false;
+            });
+          });
     }
-    return StatusScreen(contact: state.contact, loan: state.loan, blockedCount: state.blockedPackages.length,
-        cameraDisabled: state.cameraDisabled, restrictionCount: state.restrictions.length,
+    if (state.token == null) {
+      return EnrolScreen(
+          initialBase: _base,
+          onEnrolled: (base, t, msg, contact) async {
+            try {
+              await const FlutterSecureStorage()
+                  .write(key: 'server_url', value: base);
+            } catch (_) {/* best effort */}
+            setState(() {
+              _base = base;
+              api = DeviceApi(base);
+            });
+            state.setSession(t, message: msg, contactNumber: contact);
+            try {
+              await bridge.startBackgroundService(base, t);
+            } catch (_) {/* best effort */}
+            await bridge.requestDeviceAdmin();
+            _reportApps();
+            _poll();
+          });
+    }
+    if (state.locked) {
+      return LockScreen(
+          message: state.lockMessage,
+          contact: state.contact,
+          amountDue: state.amountDue,
+          source: state.lockSource);
+    }
+    // Activated but a required permission is missing (upgrade or revoked): ask again.
+    if (_missingPerms) {
+      return PermissionsScreen(
+          permissions: perms,
+          enrolled: true,
+          onDone: () {
+            setState(() => _missingPerms = false);
+            _poll(); // report the new grants to the console straight away
+          });
+    }
+    return StatusScreen(
+        contact: state.contact,
+        loan: state.loan,
+        blockedCount: state.blockedPackages.length,
+        cameraDisabled: state.cameraDisabled,
+        restrictionCount: state.restrictions.length,
         loadAgreement: () => api.agreement(state.token!));
   }
 }

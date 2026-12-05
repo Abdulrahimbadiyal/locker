@@ -25,17 +25,31 @@ class AppState extends ChangeNotifier {
   bool released = false;
 
   void release() {
-    token = null; locked = false; released = true; loan = null;
-    blockedPackages = const []; cameraDisabled = false; restrictions = const [];
+    token = null;
+    locked = false;
+    released = true;
+    loan = null;
+    blockedPackages = const [];
+    cameraDisabled = false;
+    restrictions = const [];
     notifyListeners();
   }
 
-  void setLoan(Map<String, dynamic>? l) { loan = l; notifyListeners(); }
+  void setLoan(Map<String, dynamic>? l) {
+    loan = l;
+    notifyListeners();
+  }
 
-  void setPolicy({required List<String> blocked, required bool camera, required Map<String, bool> restr}) {
+  void setPolicy(
+      {required List<String> blocked,
+      required bool camera,
+      required Map<String, bool> restr}) {
     blockedPackages = blocked;
     cameraDisabled = camera;
-    restrictions = [for (final e in restr.entries) if (e.value) e.key];
+    restrictions = [
+      for (final e in restr.entries)
+        if (e.value) e.key
+    ];
     notifyListeners();
   }
 
@@ -43,11 +57,12 @@ class AppState extends ChangeNotifier {
   // App blocks and restrictions only take effect as Device Owner, so a phone that is not
   // one reports none of them as enforced, whatever policy it received.
   Map<String, dynamic> applied({bool enforced = true}) => {
-    'blockedPackages': enforced ? blockedPackages : const <String>[],
-    'cameraDisabled': enforced && cameraDisabled,
-    'restrictions': enforced ? restrictions : const <String>[],
-    'lockSource': locked ? lockSource : null, 'lockMessage': lockMessage,
-  };
+        'blockedPackages': enforced ? blockedPackages : const <String>[],
+        'cameraDisabled': enforced && cameraDisabled,
+        'restrictions': enforced ? restrictions : const <String>[],
+        'lockSource': locked ? lockSource : null,
+        'lockMessage': lockMessage,
+      };
 
   void setSession(String t, {String? message, String? contactNumber}) {
     token = t;

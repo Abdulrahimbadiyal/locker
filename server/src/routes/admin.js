@@ -117,10 +117,12 @@ export function adminRouter(db) {
       const nextDue = unpaid[0]?.due_date || null;
       const online = d.online_last_seen && (now - new Date(d.online_last_seen)) < 120000;
       const blockedCount = db.prepare('SELECT COUNT(*) n FROM blocked_apps WHERE device_id=?').get(d.id).n;
-      const { device_token_hash, sms_secret_hash, last_sim, sim_changed_at, restrictions_json, last_lat, last_lng, last_loc_at, applied_json, device_owner, app_version, ...safe } = d;
+      const { device_token_hash, sms_secret_hash, last_sim, sim_changed_at, restrictions_json, last_lat, last_lng, last_loc_at, applied_json, device_owner, app_version, permissions_json, ...safe } = d;
       const ack = getAcknowledgement(db, d.id);
       let applied = null;
       try { applied = applied_json ? JSON.parse(applied_json) : null; } catch { applied = null; }
+      let permissions = null;
+      try { permissions = permissions_json ? JSON.parse(permissions_json) : null; } catch { permissions = null; }
       const restrictions = getRestrictions(db, d.id);
       return { ...safe, locked: d.status === 'locked', online: !!online, nextDue, balance,
         blockedCount, cameraDisabled: !!d.camera_disabled,
@@ -129,7 +131,7 @@ export function adminRouter(db) {
         released: !!d.released_at, adminActive: !!d.admin_active,
         uninstallProtected: !!device_token_hash && !!device_owner,
         retailerName: db.prepare('SELECT name FROM retailers WHERE id=?').get(d.retailer_id)?.name || null,
-        enrolled: !!device_token_hash, deviceOwner: !!device_owner, appVersion: app_version || null, applied,
+        enrolled: !!device_token_hash, deviceOwner: !!device_owner, appVersion: app_version || null, applied, permissions,
         loan: loanSummary(db, d.id, now),
         acknowledged: !!ack, customerName: ack?.customerName || null, acknowledgedAt: ack?.agreedAt || null };
     }));

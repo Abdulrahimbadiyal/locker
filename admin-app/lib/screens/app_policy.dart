@@ -1,0 +1,161 @@
+import 'package:flutter/material.dart';
+
+import '../api.dart';
+
+/// Pick which apps to block on the phone, plus the camera toggle.
+class AppPolicyScreen extends StatefulWidget {
+  final AdminApi api;
+  final int deviceId;
+  const AppPolicyScreen({super.key, required this.api, required this.deviceId});
+  @override
+  State<AppPolicyScreen> createState() => _AppPolicyScreenState();
+}
+
+class _AppPolicyScreenState extends State<AppPolicyScreen> {
+  List<Map<String, dynamic>> _apps = [];
+  final Set<String> _blocked = {};
+  bool _camera = false;
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+  String _q = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      _apps = await widget.api.deviceApps(widget.deviceId);
+      final policy = await widget.api.appPolicy(widget.deviceId);
+      _blocked
+        ..clear()
+        ..addAll(
+          ((policy['blockedPackages'] as List?) ?? const []).map(
+            (e) => e.toString(),
+          ),
+        );
+      _camera = policy['cameraDisabled'] == true;
+    } catch (e) {
+      _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _save() async {
+    setState(() => _busy = true);
+    try {
+      await widget.api.setAppPolicy(
+        widget.deviceId,
+        _blocked.toList(),
+        _camera,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Policy applied')));
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _q.toLowerCase();
+    final rows = _apps
+        .where(
+          (a) =>
+              q.isEmpty ||
+              (a['label'] ?? '').toString().toLowerCase().contains(q) ||
+              (a['package'] ?? '').toString().toLowerCase().contains(q),
+        )
+        .toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Apps / camera'),
+        actions: [
+          TextButton(
+            onPressed: _busy || _loading ? null : _save,
+            child: const Text('Apply', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+          ? Center(child: Text(_error!))
+          : Column(
+              children: [
+                SwitchListTile(
+                  title: const Text('Disable camera'),
+                  value: _camera,
+                  onChanged: (v) => setState(() => _camera = v),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Search apps',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => setState(() => _q = v),
+                  ),
+                ),
+                if (_apps.isEmpty)
+                  const Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'No apps reported yet. They arrive after the phone enrols and syncs.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_apps.isNotEmpty)
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: rows.length,
+                      itemBuilder: (context, i) {
+                        final a = rows[i];
+                        final pkg = a['package'].toString();
+                        final blockable = a['blockable'] != false;
+                        return CheckboxListTile(
+                          dense: true,
+                          value: _blocked.contains(pkg),
+                          onChanged: blockable
+                              ? (v) => setState(
+                                  () => v == true
+                                      ? _blocked.add(pkg)
+                                      : _blocked.remove(pkg),
+                                )
+                              : null,
+                          title: Text(a['label']?.toString() ?? pkg),
+                          subtitle: Text(
+                            '$pkg${a['system'] == true ? '  · system' : ''}${blockable ? '' : '  · protected'}',
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}

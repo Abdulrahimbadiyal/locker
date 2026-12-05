@@ -43,11 +43,26 @@ The server serves `server/public/downloads/` at
 https://locker.orbit-group.online/downloads (APKs are git-ignored).
 
 ```bash
-cp app/build/app/outputs/flutter-apk/app-release.apk server/public/downloads/locker.apk
+cp app/build/app/outputs/flutter-apk/app-release.apk server/public/downloads/lockerapp.apk
 SSH_TARGET=ubuntu@3.25.107.155 ./deploy-locker.sh
 ```
 
-Run both from the repo root. Download link: https://locker.orbit-group.online/downloads/locker.apk
+Run both from the repo root. Download link: https://locker.orbit-group.online/downloads/lockerapp.apk
+
+The published APK is zipaligned and re-signed with the APK v2 + v3 schemes
+(standard for Android 7.0+; `apksigner` — see the commands in the signing
+section). The native Android admin app lives in `../admin-app` and publishes as
+`lockerapp-admin.apk`.
+
+## Permissions on first run
+
+On first launch the app walks the customer through every control permission with
+a plain reason, before enrolment: notifications, phone (IMEI), location (+
+background), SMS (offline lock), display over other apps (lock overlay),
+unrestricted battery, and device administrator. The grant state is reported to
+the server and shown in both admin consoles. Device Owner (full kiosk, uninstall
+block, IMEI read on Android 10+) still requires ADB/QR provisioning on a
+factory-reset phone and cannot be requested at runtime.
 
 ## Signing — read before installing on phones
 

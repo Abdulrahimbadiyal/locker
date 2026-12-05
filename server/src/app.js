@@ -22,7 +22,9 @@ export function createApp(db) {
     }
     const token = signAdmin({ id: admin.id, role: admin.role, retailerId: admin.retailer_id });
     res.cookie('locker_admin', token, { httpOnly: true, sameSite: 'lax' });
-    res.json({ id: admin.id, role: admin.role, retailerId: admin.retailer_id });
+    // The web console uses the cookie; the native admin app stores `token` and
+    // sends it as `Authorization: Bearer <token>`.
+    res.json({ id: admin.id, role: admin.role, retailerId: admin.retailer_id, name: admin.name, token });
   });
 
   app.post('/api/admin/logout', (req, res) => { res.clearCookie('locker_admin'); res.json({ ok: true }); });
@@ -43,10 +45,13 @@ export function createApp(db) {
     let files = [];
     try { files = fs.readdirSync(downloadsDir).filter(f => !f.startsWith('.')); } catch { /* none */ }
     const esc = (x) => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    const rows = files.length
-      ? files.map(f => `<li><a class="btn" href="/downloads/${encodeURIComponent(f)}">${esc(f)}</a></li>`).join('')
-      : '<li class="muted">No files uploaded yet.</li>';
-    res.set('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Locker downloads</title><style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#0b0f14;color:#f4f7fa;max-width:720px;margin:0 auto;padding:24px}h1{font-size:24px}a{color:#2f80ed}.muted{color:#9aa7b5}.card{background:#141b24;border:1px solid #263241;border-radius:14px;padding:18px;margin:16px 0}ul{list-style:none;padding:0}.btn{display:inline-block;background:#2f80ed;color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600;margin:6px 0}ol{padding-left:20px}</style></head><body><h1>Locker</h1><div class="card"><h2>Client app (Android)</h2><ul>${rows}</ul><ol><li><b>If an older Locker app is already on the phone, remove it first</b> (a different build cannot install over it — Android shows &ldquo;App not installed&rdquo;): Settings &rarr; Security &rarr; Device admin apps &rarr; turn off Locker, then uninstall it.</li><li>Open this page on the Android phone in Chrome and tap <b>${esc(files.find(f => f.endsWith('.apk')) || 'the APK')}</b>.</li><li>When asked, allow Chrome to install unknown apps, then tap Install. If Play Protect warns, tap &ldquo;More details &rarr; Install anyway&rdquo;.</li><li>Open Locker. The Server URL is pre-filled (https://${esc(req.get('host') || '')}); enroll with the code from the admin console.</li></ol></div><div class="card"><h2>Admin</h2><p>The admin runs in the browser at <a href="/admin">/admin</a> (add it to your home screen). There is no admin APK.</p></div></body></html>`);
+    const isAdmin = (f) => /admin/i.test(f);
+    const link = (f) => `<li><a class="btn" href="/downloads/${encodeURIComponent(f)}">${esc(f)}</a></li>`;
+    const clientFiles = files.filter(f => !isAdmin(f));
+    const adminFiles = files.filter(isAdmin);
+    const rows = clientFiles.length ? clientFiles.map(link).join('') : '<li class="muted">No files uploaded yet.</li>';
+    const adminRows = adminFiles.length ? adminFiles.map(link).join('') : '';
+    res.set('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Locker downloads</title><style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#0b0f14;color:#f4f7fa;max-width:720px;margin:0 auto;padding:24px}h1{font-size:24px}a{color:#2f80ed}.muted{color:#9aa7b5}.card{background:#141b24;border:1px solid #263241;border-radius:14px;padding:18px;margin:16px 0}ul{list-style:none;padding:0}.btn{display:inline-block;background:#2f80ed;color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600;margin:6px 0}ol{padding-left:20px}</style></head><body><h1>Locker</h1><div class="card"><h2>Client app (Android)</h2><ul>${rows}</ul><ol><li>Open this page on the Android phone in Chrome and tap <b>${esc(clientFiles.find(f => f.endsWith('.apk')) || 'the APK')}</b>.</li><li>When asked, allow Chrome to install unknown apps, then tap Install (or <b>Update</b> if Locker is already installed &mdash; it updates in place and stays activated). If Play Protect warns, tap &ldquo;More details &rarr; Install anyway&rdquo;.</li><li>Open Locker and tap <b>Allow</b> on each prompt: it asks for every permission it needs straight away.</li><li>Enter the activation code from the admin console. The Server URL is pre-filled (https://${esc(req.get('host') || '')}).</li><li class="muted">Only if Android says &ldquo;App not installed&rdquo; (an old build signed differently): Settings &rarr; Security &rarr; Device admin apps &rarr; turn off Locker, uninstall it, then install again.</li></ol></div><div class="card"><h2>Admin</h2><p>The admin console runs in the browser at <a href="/admin">/admin</a> (add it to your home screen).</p>${adminRows ? `<p>Or install the Android admin app:</p><ul>${adminRows}</ul><p class="muted">Sign in with your admin email and password; the server URL is pre-filled (https://${esc(req.get('host') || '')}).</p>` : ''}</div></body></html>`);
   });
   // Direct, force-download link: /download/<filename>
   app.get('/download/:file', (req, res) => {

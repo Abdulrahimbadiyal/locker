@@ -683,6 +683,15 @@
       : !dev.enrolled ? 'Not activated yet.'
       : dev.uninstallProtected ? 'Uninstall protection is ON: the phone is Device Owner, so the customer cannot remove the client app.'
       : 'Uninstall protection is OFF: this phone is not Device Owner' + (dev.adminActive ? ' (device admin is active, so Android asks to deactivate it first).' : ', so Android lets the customer uninstall the app.');
+    // Runtime permissions the phone reported (added in client 0.4.0). Show which are still missing.
+    if (dev.enrolled && dev.permissions) {
+      var PERMLBL = { notifications: 'Notifications', location: 'Location', backgroundLocation: 'Background location',
+        phone: 'Phone', sms: 'SMS', overlay: 'Display over apps', batteryUnrestricted: 'Battery', deviceAdmin: 'Device admin' };
+      var missing = Object.keys(PERMLBL).filter(function (k) { return dev.permissions[k] === false; }).map(function (k) { return PERMLBL[k]; });
+      $('relState').textContent += missing.length
+        ? ' Permissions not granted on the phone: ' + missing.join(', ') + '.'
+        : ' All phone permissions granted.';
+    }
     $('btnRelease').disabled = dev.released || admin.capabilities.indexOf('release_device') < 0;
     var pill = $('statusPill'), smsLocked = !dev.locked && dev.reported_locked === 1 && dev.applied && dev.applied.lockSource === 'sms';
     if (dev.locked) { pill.className = 'status-pill pill-locked'; pill.textContent = dev.reported_locked === 1 ? '● Locked' : '● Locking…'; }
