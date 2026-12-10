@@ -92,6 +92,34 @@ class _AppPolicyScreenState extends State<AppPolicyScreen> {
           ),
         ],
       ),
+      bottomNavigationBar: (_loading || _error != null)
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: SizedBox(
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: _busy ? null : _save,
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.check),
+                    label: Text(_busy
+                        ? 'Applying…'
+                        : 'Apply${_blocked.isNotEmpty ? ' (${_blocked.length} blocked)' : ''}${_camera ? ' + camera' : ''}'),
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: Theme.of(context).colorScheme.primary,
+                        foregroundColor: Colors.white,
+                        textStyle: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+              ),
+            ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null

@@ -1,0 +1,3 @@
+# Built APKs are deploy artifacts (built by flutter, shipped by deploy-locker.sh).
+# Keep them out of git; version.json stays tracked.
+*.apk

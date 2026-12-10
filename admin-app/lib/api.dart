@@ -96,6 +96,20 @@ class AdminApi {
   Future<void> lock(int id) => _post('/api/admin/devices/$id/lock');
   Future<void> unlock(int id) => _post('/api/admin/devices/$id/unlock');
   Future<void> locate(int id) => _post('/api/admin/devices/$id/locate');
+
+  /// Latest published client/admin app versions, for the update banner.
+  Future<Map<String, dynamic>> appVersions() async =>
+      Map<String, dynamic>.from((await _get('/api/admin/app-versions')) ?? {});
+
+  /// APKs an admin uploaded, available to push to a device.
+  Future<List<Map<String, dynamic>>> pushedApks() async =>
+      ((await _get('/api/admin/apks') as List?) ?? const [])
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+
+  /// Push an uploaded APK to a device (silent device-owner install).
+  Future<void> installApp(int id, String apkId) =>
+      _post('/api/admin/devices/$id/install-app', {'apkId': apkId});
   Future<void> remind(int id, {String? title, required String body}) =>
       _post('/api/admin/devices/$id/remind', {'title': ?title, 'body': body});
   Future<void> alarm(int id) => _post('/api/admin/devices/$id/alarm');

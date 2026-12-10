@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'api.dart';
+import 'config.dart';
 
 class AppState extends ChangeNotifier {
   String? token;
@@ -12,6 +13,24 @@ class AppState extends ChangeNotifier {
   List<String> blockedPackages = const [];
   bool cameraDisabled = false;
   List<String> restrictions = const [];
+
+  // A newer client build is available on the server (from /state clientUpdate).
+  bool updateAvailable = false;
+  String? updateUrl;
+  String updateVersion = '';
+
+  void setUpdate(dynamic u) {
+    final was = updateAvailable;
+    if (u is Map && u['versionCode'] is int && (u['versionCode'] as int) > appVersionCode) {
+      updateAvailable = true;
+      updateUrl = u['url']?.toString();
+      updateVersion = (u['versionName'] ?? '').toString();
+    } else {
+      updateAvailable = false;
+      updateUrl = null;
+    }
+    if (was != updateAvailable) notifyListeners();
+  }
 
   // What the lock screen asks for: the overdue amount, else the whole balance. Null with no plan.
   int? get amountDue {

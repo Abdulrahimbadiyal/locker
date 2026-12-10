@@ -85,6 +85,10 @@ CREATE TABLE IF NOT EXISTS device_locations (
   lat REAL NOT NULL, lng REAL NOT NULL, accuracy REAL, at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS device_locations_dev ON device_locations(device_id, id);
+CREATE TABLE IF NOT EXISTS pushed_apks (
+  id TEXT PRIMARY KEY, label TEXT, package TEXT, size INTEGER,
+  uploaded_by INTEGER, created_at TEXT NOT NULL
+);
 `;
 
 // Driver: Node's built-in node:sqlite (better-sqlite3 failed to compile on Node 26).
@@ -171,6 +175,21 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
       CREATE TABLE commands (
         id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id),
         type TEXT NOT NULL CHECK(type IN ('LOCK','UNLOCK','PING','REMIND','ALARM','SET_MESSAGE','RELEASE')), payload_json TEXT,
+        status TEXT NOT NULL CHECK(status IN ('pending','sent','acked')) DEFAULT 'pending',
+        created_at TEXT NOT NULL, acked_at TEXT, result_json TEXT
+      );
+      INSERT INTO commands SELECT id,device_id,type,payload_json,status,created_at,acked_at,result_json FROM commands_old;
+      DROP TABLE commands_old;`))();
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+  // Admin-pushed app install/update: widen the commands.type CHECK to allow INSTALL_APP (rebuild once).
+  const cmdSql2 = db.prepare("SELECT sql FROM sqlite_master WHERE name='commands'").get().sql;
+  if (!cmdSql2.includes('INSTALL_APP')) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.transaction(() => db.exec(`ALTER TABLE commands RENAME TO commands_old;
+      CREATE TABLE commands (
+        id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id),
+        type TEXT NOT NULL CHECK(type IN ('LOCK','UNLOCK','PING','REMIND','ALARM','SET_MESSAGE','RELEASE','INSTALL_APP')), payload_json TEXT,
         status TEXT NOT NULL CHECK(status IN ('pending','sent','acked')) DEFAULT 'pending',
         created_at TEXT NOT NULL, acked_at TEXT, result_json TEXT
       );

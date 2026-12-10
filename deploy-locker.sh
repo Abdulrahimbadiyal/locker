@@ -146,6 +146,12 @@ NGINX
   echo "created nginx vhost $DOMAIN"
 else
   sudo sed -i "s|proxy_pass http://127.0.0.1:[0-9]*|proxy_pass http://127.0.0.1:$PORT|g" "$SITE"
+  # Ensure APK uploads (admin "push app") aren't blocked by a small body limit.
+  if grep -q "client_max_body_size" "$SITE"; then
+    sudo sed -i "s|client_max_body_size .*;|client_max_body_size 300m;|" "$SITE"
+  else
+    sudo sed -i "/server_name .*;/a\\    client_max_body_size 300m;" "$SITE"
+  fi
 fi
 sudo nginx -t && sudo systemctl reload nginx && echo "nginx $DOMAIN -> :$PORT"
 

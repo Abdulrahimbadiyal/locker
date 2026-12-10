@@ -7,6 +7,9 @@ import { evaluateDevice, offlineLockAfter } from '../services/automation.js';
 import { storeLocation } from '../services/location.js';
 import { render } from '../services/notifications.js';
 import { CONTROLS, termsVersion, loanSummary, getAcknowledgement } from '../services/loan.js';
+import { latestFor } from '../services/appversion.js';
+import { apkPath } from '../services/apks.js';
+import fs from 'node:fs';
 
 export function deviceRouter(db) {
   const r = express.Router();
@@ -122,7 +125,17 @@ export function deviceRouter(db) {
     res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number,
       blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled, pendingNotifications, alarm,
       restrictions: getRestrictions(db, d.id), offlineLockAfter: safeOfflineLockAfter(d.id),
-      loan: safeLoan(d.id) });
+      loan: safeLoan(d.id), clientUpdate: latestFor('client', req) });
+  });
+
+  // Download an admin-pushed APK (for an INSTALL_APP command). Device-authed.
+  r.get('/apk/:id', (req, res) => {
+    const row = db.prepare('SELECT * FROM pushed_apks WHERE id=?').get(req.params.id);
+    const full = apkPath(req.params.id);
+    if (!row || !fs.existsSync(full)) return res.status(404).json({ error: 'apk not found' });
+    res.set('Content-Type', 'application/vnd.android.package-archive');
+    res.set('Content-Disposition', `attachment; filename="${(row.label || 'app').replace(/[^a-zA-Z0-9._-]/g, '_')}.apk"`);
+    fs.createReadStream(full).pipe(res);
   });
 
   // The customer's own copy of what they acknowledged, with the live loan figures.

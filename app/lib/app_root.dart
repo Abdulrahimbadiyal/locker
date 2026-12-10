@@ -138,6 +138,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           contactNumber: contact is String ? contact : null);
       state.setLocked(desired);
       state.setLoan(s['loan'] as Map<String, dynamic>?);
+      state.setUpdate(s['clientUpdate']);
       try {
         if (desired) {
           await bridge.lock(state.lockMessage);
@@ -224,6 +225,14 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     } catch (_) {/* best effort */}
   }
 
+  // Self-update: download the latest client APK from the server and install it. Silent as
+  // Device Owner; the app updates in place and stays activated.
+  Future<void> _doSelfUpdate() async {
+    final url = state.updateUrl;
+    if (url == null || url.isEmpty) return;
+    await bridge.installApk(url);
+  }
+
   Future<void> _release() async {
     await bridge.release();
     for (final k in const [
@@ -253,6 +262,17 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           } catch (_) {/* release anyway */}
           await _release();
           return;
+        }
+        if (c.type == 'INSTALL_APP') {
+          // Admin pushed an APK: download it (device-authed) and install silently.
+          final url = (c.payload['url'] ?? '').toString();
+          final full = url.startsWith('http') ? url : (_base + url);
+          final okI = url.isEmpty ? false : await bridge.installApk(full, token: t);
+          try {
+            await api.ack(t, c.id,
+                ok: okI, detail: okI ? 'install started' : 'install failed');
+          } catch (_) {/* retried next poll */}
+          continue;
         }
         final detail = state.applyCommand(c);
         if (c.type == 'LOCK') {
@@ -387,6 +407,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         blockedCount: state.blockedPackages.length,
         cameraDisabled: state.cameraDisabled,
         restrictionCount: state.restrictions.length,
+        updateAvailable: state.updateAvailable,
+        updateVersion: state.updateVersion,
+        onUpdate: _doSelfUpdate,
         loadAgreement: () => api.agreement(state.token!));
   }
 }

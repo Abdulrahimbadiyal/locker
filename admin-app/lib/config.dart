@@ -2,9 +2,11 @@
 // Override for local testing with --dart-define=API_BASE=http://10.0.2.2:4000
 const String apiBase = String.fromEnvironment(
   'API_BASE',
-  defaultValue: 'https://locker.orbit-group.online',
+  defaultValue: 'https://applock.orbit-group.online',
 );
-const String appVersion = '1.1.0';
+const String appVersion = '1.2.0';
+// Must match versionCode in pubspec.yaml (version: 1.2.0+3). Used to detect updates.
+const int appVersionCode = 3;
 
 /// Permissions the super admin can grant a team member (mirrors the server's GRANTABLE).
 const Map<String, String> grantable = {

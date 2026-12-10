@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../config.dart';
 import 'devices.dart';
 import 'customers.dart';
 import 'team.dart';
@@ -24,6 +26,37 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
+  Map<String, dynamic>? _update;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkUpdate();
+  }
+
+  Future<void> _checkUpdate() async {
+    try {
+      final v = await widget.api.appVersions();
+      final a = v['admin'];
+      if (a is Map &&
+          a['versionCode'] is int &&
+          (a['versionCode'] as int) > appVersionCode) {
+        if (mounted) setState(() => _update = Map<String, dynamic>.from(a));
+      }
+    } catch (_) {/* offline or not reachable — no banner */}
+  }
+
+  Future<void> _getUpdate() async {
+    final url = _update?['url']?.toString();
+    if (url == null || url.isEmpty) return;
+    try {
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not open the download link')));
+    }
+  }
 
   List<String> get _caps =>
       (widget.me['capabilities'] as List?)?.map((e) => e.toString()).toList() ??
@@ -120,11 +153,39 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: IndexedStack(
-        index: _tab,
+      body: Column(
         children: [
-          for (var i = 0; i < _tabs.length; i++)
-            _tabs[i].build(ValueKey('tab$i')),
+          if (_update != null)
+            Material(
+              color: Brand.blue.withValues(alpha: 0.12),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: Row(children: [
+                  const Icon(Icons.system_update, color: Brand.blue, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                      child: Text(
+                          'Admin app update available${(_update!['versionName'] ?? '').toString().isNotEmpty ? ' (v${_update!['versionName']})' : ''}',
+                          style:
+                              const TextStyle(fontWeight: FontWeight.w600))),
+                  TextButton(
+                      onPressed: _getUpdate, child: const Text('Download')),
+                  IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() => _update = null),
+                      icon: const Icon(Icons.close, size: 18)),
+                ]),
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _tab,
+              children: [
+                for (var i = 0; i < _tabs.length; i++)
+                  _tabs[i].build(ValueKey('tab$i')),
+              ],
+            ),
+          ),
         ],
       ),
       floatingActionButton: (_canCreate && _tab < 2)

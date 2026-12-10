@@ -10,6 +10,9 @@ class StatusScreen extends StatelessWidget {
   final int blockedCount, restrictionCount;
   final bool cameraDisabled;
   final Future<Map<String, dynamic>> Function()? loadAgreement;
+  final bool updateAvailable;
+  final String updateVersion;
+  final Future<void> Function()? onUpdate;
   const StatusScreen(
       {super.key,
       required this.contact,
@@ -17,7 +20,10 @@ class StatusScreen extends StatelessWidget {
       this.blockedCount = 0,
       this.restrictionCount = 0,
       this.cameraDisabled = false,
-      this.loadAgreement});
+      this.loadAgreement,
+      this.updateAvailable = false,
+      this.updateVersion = '',
+      this.onUpdate});
 
   Widget _row(String k, String v, {Color? color}) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -112,6 +118,25 @@ class StatusScreen extends StatelessWidget {
       body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           children: [
+            if (updateAvailable)
+              Container(
+                padding: const EdgeInsets.all(14),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                    color: Brand.blue.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Brand.blue)),
+                child: Row(children: [
+                  const Icon(Icons.system_update, color: Brand.blue),
+                  const SizedBox(width: 10),
+                  Expanded(
+                      child: Text(
+                          'Update available${updateVersion.isNotEmpty ? ' (v$updateVersion)' : ''} — install the latest Locker.',
+                          style: const TextStyle(fontWeight: FontWeight.w600))),
+                  const SizedBox(width: 8),
+                  _UpdateButton(onUpdate: onUpdate),
+                ]),
+              ),
             // Status hero
             Container(
               padding: const EdgeInsets.all(18),
@@ -276,5 +301,39 @@ class ReleasedScreen extends StatelessWidget {
                           'Your financier no longer manages this device. You can now uninstall Locker like any other app.',
                           textAlign: TextAlign.center),
                     ])))),
+      );
+}
+
+// Update button with a short in-progress state, so the customer sees the tap registered.
+class _UpdateButton extends StatefulWidget {
+  final Future<void> Function()? onUpdate;
+  const _UpdateButton({this.onUpdate});
+  @override
+  State<_UpdateButton> createState() => _UpdateButtonState();
+}
+
+class _UpdateButtonState extends State<_UpdateButton> {
+  bool _busy = false;
+  @override
+  Widget build(BuildContext context) => ElevatedButton(
+        onPressed: _busy || widget.onUpdate == null
+            ? null
+            : () async {
+                setState(() => _busy = true);
+                try {
+                  await widget.onUpdate!();
+                } finally {
+                  if (mounted) setState(() => _busy = false);
+                }
+              },
+        style: ElevatedButton.styleFrom(
+            backgroundColor: Brand.blue, foregroundColor: Colors.white),
+        child: _busy
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.white))
+            : const Text('Update now'),
       );
 }

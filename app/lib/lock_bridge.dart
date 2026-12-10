@@ -68,6 +68,18 @@ class LockBridge {
     } catch (_) {/* not device owner or unsupported: no-op */}
   }
 
+  // Download an APK (optionally device-authed with [token]) and install it. Silent as
+  // Device Owner. Returns true once the install was committed.
+  Future<bool> installApk(String url, {String? token}) async {
+    try {
+      return (await _ch.invokeMethod<bool>(
+              'installApk', {'url': url, 'token': token})) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> showNotification(String title, String body) async {
     try {
       await _ch

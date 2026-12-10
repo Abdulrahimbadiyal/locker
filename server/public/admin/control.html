@@ -333,8 +333,27 @@
           <div class="group">
             <h3>App blocking</h3>
             <div class="group-inner">
+              <input id="appSearch" type="text" placeholder="Search apps…" aria-label="Search apps" style="width:100%;margin-bottom:10px">
               <div class="grid2" id="appToggles"></div>
-              <div class="hint">Phone, Settings and the Locker app are a protected list, never blockable.</div>
+              <div class="btnrow" style="margin-top:12px">
+                <button class="act primary" id="btnApplyApps" disabled>Apply app blocking</button>
+                <span class="hint" id="appDirty"></span>
+              </div>
+              <div class="hint">Tick apps to block (and Camera), then press Apply. Phone, Settings and the Locker app are protected, never blockable.</div>
+            </div>
+          </div>
+
+          <div class="group">
+            <h3>Install / push app</h3>
+            <div class="group-inner">
+              <div class="btnrow" style="flex-wrap:wrap;gap:8px;align-items:center">
+                <input id="apkFile" type="file" accept=".apk,application/vnd.android.package-archive" aria-label="APK file">
+                <input id="apkLabel" type="text" placeholder="App name (optional)" aria-label="App name" style="flex:1;min-width:120px">
+                <button class="act primary" id="btnApkUpload">Upload APK</button>
+              </div>
+              <div class="hint" id="apkMsg"></div>
+              <div id="apkList" style="margin-top:10px"></div>
+              <div class="hint">Upload an APK once, then Push to install it on the selected device. Installs silently as Device Owner; works on any Android version.</div>
             </div>
           </div>
 
@@ -534,10 +553,11 @@
   var admin = null, devices = [], sel = urlDev || store.get('lc_sel'), dev = null;
   var policy = { blockedPackages: [], cameraDisabled: false }, apps = [], cmds = [], notes = [], locs = [], keys = [];
   var asked = {}, passed = {}, toggleSig = '', msgDirty = false, refreshing = false;
+  var pendBlock = null, pendCam = false, blockDirty = false;
 
   function setAdmin(a) { admin = a; LC.profile = a; if (LC.onAuth) LC.onAuth(); }
   var LC = window.LC = { esc: esc, rupee: rupee, adm: adm, profile: null, refresh: function () { return refresh(); },
-    select: function (id) { sel = id; store.set('lc_sel', id); asked = {}; passed = {}; toggleSig = ''; msgDirty = false; phone.switched(); refresh(); } };
+    select: function (id) { sel = id; store.set('lc_sel', id); asked = {}; passed = {}; toggleSig = ''; msgDirty = false; blockDirty = false; pendBlock = null; phone.switched(); refresh(); } };
   function fail(e) { $('topErr').textContent = e && e.message ? e.message : String(e); if (e && e.status === 401) { setAdmin(null); render(); } }
   function ok() { $('topErr').textContent = ''; }
 
@@ -562,33 +582,51 @@
   function act(fn) { return function () { ok(); try { Promise.resolve(fn()).then(kick).catch(fail); } catch (e) { fail(e); } }; }
 
   function blockable() {
-    return apps.filter(function (a) { return a.blockable && !a.system; }).slice(0, 12);
+    // Every user (non-system) app the phone reported, not just the first 12.
+    return apps.filter(function (a) { return a.blockable && !a.system; });
+  }
+  // The ticked selection lives locally until Apply, so several apps can be chosen at once.
+  function ensurePend() {
+    if (pendBlock === null || !blockDirty) { pendBlock = policy.blockedPackages.slice(); pendCam = policy.cameraDisabled === true; }
+  }
+  function markDirty() {
+    blockDirty = !(sameSet(pendBlock, policy.blockedPackages) && pendCam === (policy.cameraDisabled === true));
+    var b = $('btnApplyApps'); if (b) b.disabled = !blockDirty;
+    var h = $('appDirty'); if (h) h.textContent = blockDirty ? 'Unsaved changes — press Apply' : '';
+  }
+  function syncToggleState() {
+    $('appToggles').querySelectorAll('.sw').forEach(function (sw) {
+      var on = sw.dataset.cam ? pendCam : pendBlock.indexOf(sw.dataset.pkg) >= 0;
+      sw.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
   }
   function buildToggles() {
     var list = blockable();
-    var sig = (dev ? dev.id : '') + ':' + list.map(function (a) { return a.package; }).join(',');
+    var q = (($('appSearch') && $('appSearch').value) || '').toLowerCase();
+    var shown = q ? list.filter(function (a) { return (a.label || a.package).toLowerCase().indexOf(q) >= 0 || a.package.toLowerCase().indexOf(q) >= 0; }) : list;
+    var sig = (dev ? dev.id : '') + ':' + q + ':' + shown.map(function (a) { return a.package; }).join(',');
     if (sig === toggleSig) return;
     toggleSig = sig;
+    ensurePend();
     var wrap = $('appToggles'); wrap.innerHTML = '';
-    var mk = function (label, ic, aria, on) {
+    var mk = function (label, ic, aria, key) {
       var row = document.createElement('div'); row.className = 'toggle';
       row.innerHTML = '<span class="lbl"><span class="ic">' + ic + '</span>' + esc(label) + '</span>';
       var sw = document.createElement('button'); sw.className = 'sw'; sw.setAttribute('aria-pressed', 'false'); sw.setAttribute('aria-label', aria);
-      sw.onclick = act(on); row.appendChild(sw); wrap.appendChild(row); return sw;
+      sw.onclick = function () {
+        if (key === '__cam__') { pendCam = !pendCam; }
+        else { var i = pendBlock.indexOf(key); if (i >= 0) pendBlock.splice(i, 1); else pendBlock.push(key); }
+        syncToggleState(); markDirty();
+      };
+      row.appendChild(sw); wrap.appendChild(row); return sw;
     };
-    list.forEach(function (a) {
-      mk(a.label || a.package, ICON[a.package] || '📦', 'Block ' + (a.label || a.package), function () {
-        var cur = policy.blockedPackages.slice(), i = cur.indexOf(a.package);
-        if (i >= 0) cur.splice(i, 1); else cur.push(a.package);
-        asked.apps = Date.now();
-        return adm('POST', '/devices/' + dev.id + '/app-policy', { blockedPackages: cur, cameraDisabled: policy.cameraDisabled });
-      }).dataset.pkg = a.package;
+    shown.forEach(function (a) {
+      mk(a.label || a.package, ICON[a.package] || '📦', 'Block ' + (a.label || a.package), a.package).dataset.pkg = a.package;
     });
-    mk('Camera', '📷', 'Block Camera', function () {
-      asked.apps = Date.now();
-      return adm('POST', '/devices/' + dev.id + '/app-policy', { blockedPackages: policy.blockedPackages, cameraDisabled: !policy.cameraDisabled });
-    }).dataset.cam = '1';
+    if (!q) mk('Camera', '📷', 'Block Camera', '__cam__').dataset.cam = '1';
     if (!list.length) { var h = document.createElement('div'); h.className = 'hint'; h.textContent = 'Apps appear here once the phone reports what is installed.'; wrap.appendChild(h); }
+    else if (!shown.length) { var h2 = document.createElement('div'); h2.className = 'hint'; h2.textContent = 'No apps match that search.'; wrap.appendChild(h2); }
+    syncToggleState(); markDirty();
   }
   (function buildRestrictions() {
     var wrap = $('restrictToggles');
@@ -653,8 +691,11 @@
       var last = i === arr.length - 1;
       return '<span class="pin" style="left:' + x.toFixed(1) + '%;top:' + y.toFixed(1) + '%;' + (last ? '' : 'opacity:.35;animation:none') + '"></span>';
     }).join('');
-    $('locMap').innerHTML = pins + '<span class="maptag">Last fix ' + esc(ago(c.at)) + '</span>';
-    $('locOut').textContent = '📍 ' + c.lat.toFixed(4) + ', ' + c.lng.toFixed(4) + (c.accuracy != null ? '  ·  ±' + Math.round(c.accuracy) + 'm' : '');
+    var maps = 'https://www.google.com/maps?q=' + c.lat + ',' + c.lng;
+    $('locMap').innerHTML = pins + '<span class="maptag">Last fix ' + esc(ago(c.at)) + '</span>' +
+      '<a class="mapbtn" style="position:absolute;right:10px;bottom:10px;background:#2f80ed;color:#fff;padding:7px 11px;border-radius:8px;text-decoration:none;font-weight:600;font-size:12px;z-index:2" href="' + maps + '" target="_blank" rel="noopener">Open in Google Maps ↗</a>';
+    $('locOut').innerHTML = '📍 ' + c.lat.toFixed(4) + ', ' + c.lng.toFixed(4) + (c.accuracy != null ? '  ·  ±' + Math.round(c.accuracy) + 'm' : '') +
+      '  ·  <a href="' + maps + '" target="_blank" rel="noopener" style="color:#2f80ed">View on map ↗</a>';
     $('locHist').textContent = locs.length + ' fix' + (locs.length === 1 ? '' : 'es') + ' stored (server keeps the latest 50).';
   }
 
@@ -717,11 +758,9 @@
     $('btnUnlock').disabled = !(dev.locked || dev.reported_locked === 1);
     $('btnPaid').disabled = !L || !L.outstanding;
     if (!msgDirty && document.activeElement !== $('msgInput')) $('msgInput').value = dev.lock_message || '';
+    ensurePend();
     buildToggles();
-    $('appToggles').querySelectorAll('.sw').forEach(function (sw) {
-      var on = sw.dataset.cam ? policy.cameraDisabled : policy.blockedPackages.indexOf(sw.dataset.pkg) >= 0;
-      sw.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
+    syncToggleState();
     $('restrictToggles').querySelectorAll('.sw').forEach(function (sw) { sw.setAttribute('aria-pressed', dev.restrictions[sw.dataset.rid] ? 'true' : 'false'); });
     renderLoc(); checks();
   }
@@ -760,7 +799,55 @@
     act(function () { return adm('POST', P() + '/release'); })();
   };
   $('btnLoc').onclick = act(function () { return adm('POST', P() + '/locate').then(function () { asked.loc = Date.now() - 1500; }); });
-  $('devSel').onchange = function () { sel = Number(this.value); store.set('lc_sel', sel); asked = {}; passed = {}; toggleSig = ''; msgDirty = false; $('smsOut').textContent = ''; phone.switched(); refresh(); };
+  $('btnApplyApps').onclick = act(function () {
+    asked.apps = Date.now();
+    return adm('POST', P() + '/app-policy', { blockedPackages: pendBlock.slice(), cameraDisabled: pendCam }).then(function (r) {
+      policy = { blockedPackages: r.blockedPackages || pendBlock.slice(), cameraDisabled: !!r.cameraDisabled };
+      blockDirty = false; markDirty();
+    });
+  });
+  $('appSearch').addEventListener('input', function () { toggleSig = ''; buildToggles(); });
+
+  // ---- Install / push app ----
+  function fmtSize(n) { n = Number(n) || 0; return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB'; }
+  function loadApks() {
+    return adm('GET', '/apks').then(function (list) { renderApks(list || []); }).catch(function () {});
+  }
+  function renderApks(list) {
+    var el = $('apkList'); if (!el) return;
+    if (!list.length) { el.innerHTML = '<div class="hint">No uploaded APKs yet.</div>'; return; }
+    el.innerHTML = list.map(function (a) {
+      return '<div class="btnrow" style="justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px">' +
+        '<span>' + LC.esc(a.label || 'app') + ' <span class="hint">(' + fmtSize(a.size) + ')</span></span>' +
+        '<span><button class="act primary" data-push="' + a.id + '"' + (dev ? '' : ' disabled') + '>Push to device</button>' +
+        ' <button class="act" data-del="' + a.id + '">Delete</button></span></div>';
+    }).join('');
+    el.querySelectorAll('[data-push]').forEach(function (b) {
+      b.onclick = act(function () {
+        return adm('POST', P() + '/install-app', { apkId: b.getAttribute('data-push') })
+          .then(function () { $('apkMsg').textContent = 'Install pushed to ' + (dev.model || 'device') + '.'; });
+      });
+    });
+    el.querySelectorAll('[data-del]').forEach(function (b) {
+      b.onclick = function () {
+        adm('DELETE', '/apks/' + b.getAttribute('data-del')).then(loadApks).catch(function (e) { $('apkMsg').textContent = e.message; });
+      };
+    });
+  }
+  $('btnApkUpload').onclick = function () {
+    var f = $('apkFile').files && $('apkFile').files[0];
+    if (!f) { $('apkMsg').textContent = 'Choose an APK file first.'; return; }
+    $('apkMsg').textContent = 'Uploading ' + f.name + '…';
+    fetch('/api/admin/apks', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'content-type': 'application/vnd.android.package-archive', 'x-label': ($('apkLabel').value || f.name).replace(/[^\x20-\x7e]/g, '') },
+      body: f
+    }).then(function (r) { return r.text().then(function (t) { var j = null; try { j = JSON.parse(t); } catch (e) {} if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status)); return j; }); })
+      .then(function () { $('apkMsg').textContent = 'Uploaded.'; $('apkFile').value = ''; $('apkLabel').value = ''; return loadApks(); })
+      .catch(function (e) { $('apkMsg').textContent = 'Upload failed: ' + e.message; });
+  };
+  loadApks();
+  $('devSel').onchange = function () { sel = Number(this.value); store.set('lc_sel', sel); asked = {}; passed = {}; toggleSig = ''; msgDirty = false; blockDirty = false; pendBlock = null; $('smsOut').textContent = ''; phone.switched(); refresh(); loadApks(); };
   $('btnLogout').onclick = function () { http('POST', '/api/admin/logout').catch(function () {}).then(function () { setAdmin(null); devices = []; dev = null; render(); }); };
   $('loginCard').onsubmit = function (e) {
     e.preventDefault(); $('lgErr').textContent = '';

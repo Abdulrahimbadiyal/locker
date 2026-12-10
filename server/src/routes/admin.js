@@ -14,6 +14,9 @@ import { LOCATION_HISTORY_CAP } from '../services/location.js';
 import { getPickerList, getPolicy, setPolicy, isBlockable } from '../services/apppolicy.js';
 import { loanSummary, getAcknowledgement } from '../services/loan.js';
 import { accountRoutes } from './accounts.js';
+import { latestFor } from '../services/appversion.js';
+import { APKS_DIR, ensureApksDir, apkPath } from '../services/apks.js';
+import fs from 'node:fs';
 
 const genKey = () => 'LK-' + crypto.randomBytes(5).toString('hex').toUpperCase();
 export const scopeRetailer = (req) => {
@@ -294,6 +297,53 @@ export function adminRouter(db) {
     db.prepare("UPDATE devices SET status='unlocked', manual_unlock_at=? WHERE id=?").run(new Date().toISOString(), dev.id);
     const commandId = enqueue(db, dev.id, 'UNLOCK', {});
     logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'unlocked' });
+    res.json({ commandId });
+  });
+
+  // ---- App self-update: latest client/admin versions for the update banner ----
+  r.get('/app-versions', (req, res) => {
+    res.json({ client: latestFor('client', req), admin: latestFor('admin', req) });
+  });
+
+  // ---- Admin-pushed app install / update ----
+  // Upload an APK (raw body): the web console sends the File as the request body with
+  // x-label / x-package headers. Stored beside the DB, pushed to a device on demand.
+  r.post('/apks', requireCapability('set_app_policy'), express.raw({ type: ['application/vnd.android.package-archive', 'application/octet-stream'], limit: '250mb' }), (req, res) => {
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || buf.length < 100) return res.status(400).json({ error: 'empty upload (send the APK as the request body)' });
+    if (!(buf[0] === 0x50 && buf[1] === 0x4b)) return res.status(400).json({ error: 'not an APK (must be a .apk file)' });
+    ensureApksDir();
+    const id = crypto.randomBytes(12).toString('hex');
+    const label = (req.get('x-label') || 'app').toString().slice(0, 80);
+    const pkg = (req.get('x-package') || '').toString().slice(0, 120);
+    fs.writeFileSync(apkPath(id), buf);
+    db.prepare('INSERT INTO pushed_apks(id,label,package,size,uploaded_by,created_at) VALUES(?,?,?,?,?,?)')
+      .run(id, label, pkg || null, buf.length, req.admin.id, new Date().toISOString());
+    logEvent(db, { actor: `admin:${req.admin.id}`, kind: 'apk_uploaded', detail: { id, label, size: buf.length } });
+    res.json({ id, label, package: pkg || null, size: buf.length });
+  });
+
+  r.get('/apks', (req, res) => {
+    res.json(db.prepare('SELECT id,label,package,size,created_at FROM pushed_apks ORDER BY created_at DESC LIMIT 50').all());
+  });
+
+  r.delete('/apks/:id', requireCapability('set_app_policy'), (req, res) => {
+    const row = db.prepare('SELECT id FROM pushed_apks WHERE id=?').get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'not found' });
+    try { fs.unlinkSync(apkPath(req.params.id)); } catch { /* already gone */ }
+    db.prepare('DELETE FROM pushed_apks WHERE id=?').run(req.params.id);
+    res.json({ ok: true });
+  });
+
+  // Push an uploaded APK to a device: the phone downloads it (device-authed) and installs
+  // it silently as Device Owner, then acks the command with the result.
+  r.post('/devices/:id/install-app', requireCapability('set_app_policy'), (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const apkId = req.body?.apkId;
+    const row = apkId && db.prepare('SELECT * FROM pushed_apks WHERE id=?').get(apkId);
+    if (!row || !fs.existsSync(apkPath(apkId))) return res.status(404).json({ error: 'apk not found' });
+    const commandId = enqueue(db, dev.id, 'INSTALL_APP', { apkId, url: `/api/device/apk/${apkId}`, label: row.label, package: row.package });
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'install_app_pushed', detail: { apkId, label: row.label } });
     res.json({ commandId });
   });
 
