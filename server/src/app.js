@@ -11,7 +11,9 @@ import { paymentsRouter } from './routes/payments.js';
 
 export function createApp(db) {
   const app = express();
-  app.use(express.json());
+  // Device app reports carry base64 launcher icons for every installed app, so allow a
+  // generous JSON body. (APK uploads use express.raw on their own route.)
+  app.use(express.json({ limit: '25mb' }));
   app.use(cookieParser());
 
   app.post('/api/admin/login', (req, res) => {

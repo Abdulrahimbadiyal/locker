@@ -182,6 +182,11 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
       DROP TABLE commands_old;`))();
     db.exec('PRAGMA foreign_keys = ON');
   }
+  // App icons: a small base64 PNG per app so the console/admin app show real icons.
+  const appCols = db.prepare('PRAGMA table_info(device_apps)').all().map(c => c.name);
+  if (!appCols.includes('icon')) {
+    db.exec('ALTER TABLE device_apps ADD COLUMN icon TEXT');
+  }
   // Admin-pushed app install/update: widen the commands.type CHECK to allow INSTALL_APP (rebuild once).
   const cmdSql2 = db.prepare("SELECT sql FROM sqlite_master WHERE name='commands'").get().sql;
   if (!cmdSql2.includes('INSTALL_APP')) {

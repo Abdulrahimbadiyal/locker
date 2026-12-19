@@ -2,30 +2,6 @@ import 'package:flutter/material.dart';
 import 'permissions.dart';
 import 'theme.dart';
 
-/// Permissions step. Shown on first run (before activation) and again on an
-/// already-activated phone whenever a required permission is missing, e.g.
-/// after upgrading from a version that never asked, or if the customer turned
-/// one off in Settings.
-///
-/// With [autoStart] the system prompts begin by themselves as soon as the screen
-/// opens, so the customer is asked for everything right after installing.
-class PermissionsScreen extends StatefulWidget {
-  final Permissions? permissions; // injectable for tests
-  final VoidCallback onDone;
-  final bool autoStart;
-  final bool
-      enrolled; // true: an activated phone that lost/never had a permission
-  const PermissionsScreen(
-      {super.key,
-      required this.onDone,
-      this.permissions,
-      this.autoStart = true,
-      this.enrolled = false});
-
-  @override
-  State<PermissionsScreen> createState() => _PermissionsScreenState();
-}
-
 const Map<String, IconData> _icons = {
   'notifications': Icons.notifications_active_outlined,
   'phone': Icons.phone_android_outlined,
@@ -37,7 +13,26 @@ const Map<String, IconData> _icons = {
   'deviceAdmin': Icons.admin_panel_settings_outlined,
 };
 
-class _PermissionsScreenState extends State<PermissionsScreen>
+/// The permission tiles + progress + "Allow all", with no Scaffold or Continue
+/// button. Reused on the first-run screen and in the Permissions tab of an
+/// already-activated phone, so the customer can grant anything they skipped.
+class PermissionsPanel extends StatefulWidget {
+  final Permissions? permissions; // injectable for tests
+  final bool autoStart; // begin the system prompts automatically on first open
+  final bool enrolled; // activated phone (tab) vs first run
+  final VoidCallback? onChanged; // notified after each grant changes
+  const PermissionsPanel(
+      {super.key,
+      this.permissions,
+      this.autoStart = false,
+      this.enrolled = false,
+      this.onChanged});
+
+  @override
+  State<PermissionsPanel> createState() => _PermissionsPanelState();
+}
+
+class _PermissionsPanelState extends State<PermissionsPanel>
     with WidgetsBindingObserver {
   late final Permissions _perms = widget.permissions ?? Permissions();
   final Map<String, bool> _granted = {};
@@ -48,9 +43,9 @@ class _PermissionsScreenState extends State<PermissionsScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _refresh().then((_) {
-      if (widget.autoStart && !_autoRan && !_allDone && mounted) {
+      if (widget.autoStart && !_autoRan && !allDone && mounted) {
         _autoRan = true;
-        _grantAll();
+        grantAll();
       }
     });
   }
@@ -61,8 +56,6 @@ class _PermissionsScreenState extends State<PermissionsScreen>
     super.dispose();
   }
 
-  // Overlay, battery and device admin are granted on Android Settings screens:
-  // re-read every status when the customer comes back to the app.
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.resumed && !_busy) _refresh();
@@ -73,6 +66,7 @@ class _PermissionsScreenState extends State<PermissionsScreen>
       _granted[s.key] = await _perms.isGranted(s.key);
     }
     if (mounted) setState(() => _loaded = true);
+    widget.onChanged?.call();
   }
 
   Future<void> _request(String key) async {
@@ -80,9 +74,10 @@ class _PermissionsScreenState extends State<PermissionsScreen>
     final ok = await _perms.request(key);
     _granted[key] = ok || await _perms.isGranted(key);
     if (mounted) setState(() => _busy = false);
+    widget.onChanged?.call();
   }
 
-  Future<void> _grantAll() async {
+  Future<void> grantAll() async {
     setState(() => _busy = true);
     for (final s in permSteps) {
       if (_granted[s.key] == true) continue;
@@ -91,16 +86,14 @@ class _PermissionsScreenState extends State<PermissionsScreen>
       if (mounted) setState(() {});
     }
     if (mounted) setState(() => _busy = false);
+    widget.onChanged?.call();
   }
 
-  int get _grantedCount =>
-      permSteps.where((s) => _granted[s.key] == true).length;
-  bool get _allDone => _grantedCount == permSteps.length;
-  bool get _blockingDone =>
-      permSteps.where((s) => s.blocking).every((s) => _granted[s.key] == true);
+  int get grantedCount => permSteps.where((s) => _granted[s.key] == true).length;
+  bool get allDone => grantedCount == permSteps.length;
 
   Widget _header() {
-    final total = permSteps.length, n = _grantedCount;
+    final total = permSteps.length, n = grantedCount;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       padding: const EdgeInsets.all(18),
@@ -119,16 +112,10 @@ class _PermissionsScreenState extends State<PermissionsScreen>
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                Eyebrow(
-                    widget.enrolled
-                        ? 'Action needed'
-                        : 'Step 1 of 3 · Permissions',
+                Eyebrow(widget.enrolled ? 'Permissions' : 'Permissions',
                     color: Colors.white70),
                 const SizedBox(height: 4),
-                Text(
-                    widget.enrolled
-                        ? 'Allow the missing permissions'
-                        : 'Allow Locker to protect this phone',
+                Text('Allow Locker to protect this phone',
                     style: const TextStyle(
                         color: Colors.white,
                         fontSize: 19,
@@ -137,8 +124,8 @@ class _PermissionsScreenState extends State<PermissionsScreen>
         ]),
         const SizedBox(height: 12),
         const Text(
-            'This phone is financed on EMI. Each permission below is used only for the loan '
-            'protection features your financer explained to you.',
+            'This phone is financed on EMI. You can allow these now or later — '
+            'setup continues either way.',
             style:
                 TextStyle(color: Colors.white70, fontSize: 13.5, height: 1.35)),
         const SizedBox(height: 14),
@@ -206,46 +193,67 @@ class _PermissionsScreenState extends State<PermissionsScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (!_loaded) return const Center(child: CircularProgressIndicator());
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      children: [
+        _header(),
+        for (final s in permSteps) _tile(s),
+        const SizedBox(height: 8),
+        if (!allDone)
+          OutlinedButton.icon(
+            key: const Key('grant_all'),
+            onPressed: _busy ? null : grantAll,
+            icon: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.done_all),
+            label: Text(_busy
+                ? 'Asking…'
+                : 'Allow all (${permSteps.length - grantedCount} left)'),
+          ),
+      ],
+    );
+  }
+}
+
+/// First-run permissions step. Requests everything automatically, but the
+/// customer can Continue to enrolment even if some are denied — those can be
+/// granted later from the Permissions tab.
+class PermissionsScreen extends StatelessWidget {
+  final Permissions? permissions;
+  final VoidCallback onDone;
+  final bool autoStart;
+  final bool enrolled;
+  const PermissionsScreen(
+      {super.key,
+      required this.onDone,
+      this.permissions,
+      this.autoStart = true,
+      this.enrolled = false});
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
-          _header(),
           Expanded(
-              child: !_loaded
-                  ? const Center(child: CircularProgressIndicator())
-                  : ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                      children: [for (final s in permSteps) _tile(s)])),
+              child: PermissionsPanel(
+                  permissions: permissions,
+                  autoStart: autoStart,
+                  enrolled: enrolled)),
           Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
             decoration: const BoxDecoration(
                 color: Colors.white,
                 border: Border(top: BorderSide(color: Brand.line))),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (!_allDone) ...[
-                OutlinedButton.icon(
-                  key: const Key('grant_all'),
-                  onPressed: _busy ? null : _grantAll,
-                  icon: _busy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.done_all),
-                  label: Text(_busy
-                      ? 'Asking…'
-                      : 'Allow all (${permSteps.length - _grantedCount} left)'),
-                ),
-                const SizedBox(height: 10),
-              ],
-              FilledButton(
-                key: const Key('perms_continue'),
-                onPressed: _busy || !_blockingDone ? null : widget.onDone,
-                child: Text(_blockingDone
-                    ? 'Continue'
-                    : 'Allow the required permissions to continue'),
-              ),
-            ]),
+            child: FilledButton(
+              key: const Key('perms_continue'),
+              onPressed: onDone,
+              child: const Text('Continue'),
+            ),
           ),
         ]),
       ),

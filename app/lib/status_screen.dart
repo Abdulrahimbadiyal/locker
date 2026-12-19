@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'money.dart';
 import 'theme.dart';
+import 'permissions.dart';
+import 'permissions_screen.dart';
 
-// Home screen of an activated, unlocked phone: the loan at a glance, what the financier
-// currently has switched on, and the customer's copy of their acknowledgement.
-class StatusScreen extends StatelessWidget {
+// The activated phone's main screen: a Home tab (loan + active controls + agreement)
+// and a Permissions tab, so the customer can grant anything skipped at install without
+// ever being trapped on a blocking screen.
+class StatusScreen extends StatefulWidget {
   final String contact;
   final Map<String, dynamic>? loan;
   final int blockedCount, restrictionCount;
@@ -13,9 +16,90 @@ class StatusScreen extends StatelessWidget {
   final bool updateAvailable;
   final String updateVersion;
   final Future<void> Function()? onUpdate;
+  final Permissions? permissions;
+  final bool missingPerms;
+  final VoidCallback? onPermsChanged;
   const StatusScreen(
       {super.key,
       required this.contact,
+      this.loan,
+      this.blockedCount = 0,
+      this.restrictionCount = 0,
+      this.cameraDisabled = false,
+      this.loadAgreement,
+      this.updateAvailable = false,
+      this.updateVersion = '',
+      this.onUpdate,
+      this.permissions,
+      this.missingPerms = false,
+      this.onPermsChanged});
+
+  @override
+  State<StatusScreen> createState() => _StatusScreenState();
+}
+
+class _StatusScreenState extends State<StatusScreen> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final home = _HomeBody(
+      contact: widget.contact,
+      loan: widget.loan,
+      blockedCount: widget.blockedCount,
+      restrictionCount: widget.restrictionCount,
+      cameraDisabled: widget.cameraDisabled,
+      loadAgreement: widget.loadAgreement,
+      updateAvailable: widget.updateAvailable,
+      updateVersion: widget.updateVersion,
+      onUpdate: widget.onUpdate,
+    );
+    return Scaffold(
+      appBar: AppBar(
+          title: const Row(children: [
+        Icon(Icons.lock_outline, color: Brand.blue),
+        SizedBox(width: 8),
+        Text('Locker')
+      ])),
+      body: IndexedStack(index: _tab, children: [
+        home,
+        PermissionsPanel(
+            permissions: widget.permissions,
+            enrolled: true,
+            onChanged: widget.onPermsChanged),
+      ]),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: [
+          const NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(Icons.home),
+              label: 'Home'),
+          NavigationDestination(
+              icon: Badge(
+                  isLabelVisible: widget.missingPerms,
+                  child: const Icon(Icons.verified_user_outlined)),
+              selectedIcon: const Icon(Icons.verified_user),
+              label: 'Permissions'),
+        ],
+      ),
+    );
+  }
+}
+
+// Home tab body (no Scaffold/appBar — the tab host provides those).
+class _HomeBody extends StatelessWidget {
+  final String contact;
+  final Map<String, dynamic>? loan;
+  final int blockedCount, restrictionCount;
+  final bool cameraDisabled;
+  final Future<Map<String, dynamic>> Function()? loadAgreement;
+  final bool updateAvailable;
+  final String updateVersion;
+  final Future<void> Function()? onUpdate;
+  const _HomeBody(
+      {required this.contact,
       this.loan,
       this.blockedCount = 0,
       this.restrictionCount = 0,
@@ -108,16 +192,9 @@ class StatusScreen extends StatelessWidget {
     final months = (l?['months'] as num?)?.toInt() ?? 0;
     final paid = (l?['paidCount'] as num?)?.toInt() ?? 0;
     final tone = good ? Brand.green : Brand.amber;
-    return Scaffold(
-      appBar: AppBar(
-          title: const Row(children: [
-        Icon(Icons.lock_outline, color: Brand.blue),
-        SizedBox(width: 8),
-        Text('Locker')
-      ])),
-      body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-          children: [
+    return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: [
             if (updateAvailable)
               Container(
                 padding: const EdgeInsets.all(14),
@@ -275,8 +352,7 @@ class StatusScreen extends StatelessWidget {
                         Text('Support: $contact',
                             style: const TextStyle(color: Brand.muted))
                       ])),
-          ]),
-    );
+        ]);
   }
 }
 

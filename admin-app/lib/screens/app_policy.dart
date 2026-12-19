@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -70,6 +71,44 @@ class _AppPolicyScreenState extends State<AppPolicyScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  // Apply the current selection immediately (per-app lock toggle), without leaving.
+  Future<void> _applyNow() async {
+    try {
+      await widget.api
+          .setAppPolicy(widget.deviceId, _blocked.toList(), _camera);
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
+    }
+  }
+
+  // The app's real launcher icon (base64 data URI reported by the phone), or a fallback.
+  Widget _appIcon(dynamic icon) {
+    if (icon is String && icon.startsWith('data:image')) {
+      try {
+        final bytes = base64Decode(icon.substring(icon.indexOf(',') + 1));
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.memory(bytes,
+              width: 40,
+              height: 40,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => _iconFallback()),
+        );
+      } catch (_) {/* fall through */}
+    }
+    return _iconFallback();
+  }
+
+  Widget _iconFallback() => Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+            color: Colors.black12, borderRadius: BorderRadius.circular(8)),
+        child: const Icon(Icons.android, size: 22, color: Colors.black38),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -164,19 +203,33 @@ class _AppPolicyScreenState extends State<AppPolicyScreen> {
                         final a = rows[i];
                         final pkg = a['package'].toString();
                         final blockable = a['blockable'] != false;
-                        return CheckboxListTile(
+                        final locked = _blocked.contains(pkg);
+                        return ListTile(
                           dense: true,
-                          value: _blocked.contains(pkg),
-                          onChanged: blockable
-                              ? (v) => setState(
-                                  () => v == true
-                                      ? _blocked.add(pkg)
-                                      : _blocked.remove(pkg),
-                                )
-                              : null,
+                          leading: _appIcon(a['icon']),
                           title: Text(a['label']?.toString() ?? pkg),
                           subtitle: Text(
                             '$pkg${a['system'] == true ? '  · system' : ''}${blockable ? '' : '  · protected'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          // Tap the lock to block/unblock this app immediately on the phone.
+                          trailing: IconButton(
+                            tooltip: locked ? 'Unlock (unblock)' : 'Lock (block)',
+                            icon: Icon(
+                              locked ? Icons.lock : Icons.lock_open,
+                              color: locked
+                                  ? Colors.red
+                                  : (blockable ? Colors.green : Colors.black26),
+                            ),
+                            onPressed: blockable
+                                ? () {
+                                    setState(() => locked
+                                        ? _blocked.remove(pkg)
+                                        : _blocked.add(pkg));
+                                    _applyNow();
+                                  }
+                                : null,
                           ),
                         );
                       },

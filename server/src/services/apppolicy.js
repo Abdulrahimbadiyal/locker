@@ -1,8 +1,7 @@
-// Packages that must never be suspended: calling, settings, launcher, and the locker app.
+// Only the Locker app itself is protected from blocking — suspending our own control
+// app would break enforcement and recovery. Everything else (calls, Settings, Google,
+// other system apps) can be blocked, per the financier's choice for EMI phones.
 export const DENYLIST = new Set([
-  'com.android.dialer', 'com.google.android.dialer', 'com.android.phone', 'com.android.server.telecom',
-  'com.android.settings',
-  'com.android.launcher', 'com.android.launcher3', 'com.google.android.apps.nexuslauncher',
   'com.locker.locker_app',
 ]);
 
@@ -12,12 +11,20 @@ export function reportApps(db, deviceId, apps) {
   const now = new Date().toISOString();
   const valid = (Array.isArray(apps) ? apps : [])
     .filter(a => a && typeof a.package === 'string' && a.package.trim() !== '')
-    .map(a => ({ package: a.package.trim(), label: a.label == null ? null : String(a.label), system: !!a.system }));
+    .map(a => ({
+      package: a.package.trim(),
+      label: a.label == null ? null : String(a.label),
+      system: !!a.system,
+      icon: typeof a.icon === 'string' && a.icon.length > 0 && a.icon.length < 200000 ? a.icon : null,
+    }));
   if (valid.length === 0) return 0; // never wipe the picker list on an empty/bad report
   db.transaction(() => {
+    // Preserve any icon we already have if this report omits it (some reports are label-only).
+    const prevIcon = new Map(
+      db.prepare('SELECT package, icon FROM device_apps WHERE device_id=?').all(deviceId).map(r => [r.package, r.icon]));
     db.prepare('DELETE FROM device_apps WHERE device_id=?').run(deviceId);
-    const ins = db.prepare('INSERT OR REPLACE INTO device_apps(device_id,package,label,is_system,reported_at) VALUES(?,?,?,?,?)');
-    for (const a of valid) ins.run(deviceId, a.package, a.label || null, a.system ? 1 : 0, now);
+    const ins = db.prepare('INSERT OR REPLACE INTO device_apps(device_id,package,label,is_system,icon,reported_at) VALUES(?,?,?,?,?,?)');
+    for (const a of valid) ins.run(deviceId, a.package, a.label || null, a.system ? 1 : 0, a.icon || prevIcon.get(a.package) || null, now);
   })();
   return new Set(valid.map(a => a.package)).size;
 }
@@ -42,6 +49,6 @@ export function getPolicy(db, deviceId) {
 
 export function getPickerList(db, deviceId) {
   const blocked = new Set(db.prepare('SELECT package FROM blocked_apps WHERE device_id=?').all(deviceId).map(r => r.package));
-  return db.prepare('SELECT package,label,is_system FROM device_apps WHERE device_id=? ORDER BY is_system, label').all(deviceId)
-    .map(a => ({ package: a.package, label: a.label, system: !!a.is_system, blocked: blocked.has(a.package), blockable: isBlockable(a.package) }));
+  return db.prepare('SELECT package,label,is_system,icon FROM device_apps WHERE device_id=? ORDER BY is_system, label').all(deviceId)
+    .map(a => ({ package: a.package, label: a.label, system: !!a.is_system, icon: a.icon || null, blocked: blocked.has(a.package), blockable: isBlockable(a.package) }));
 }

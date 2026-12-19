@@ -4,9 +4,9 @@ const String apiBase = String.fromEnvironment(
   'API_BASE',
   defaultValue: 'https://applock.orbit-group.online',
 );
-const String appVersion = '1.2.0';
-// Must match versionCode in pubspec.yaml (version: 1.2.0+3). Used to detect updates.
-const int appVersionCode = 3;
+const String appVersion = '1.3.0';
+// Must match versionCode in pubspec.yaml (version: 1.3.0+4). Used to detect updates.
+const int appVersionCode = 4;
 
 /// Permissions the super admin can grant a team member (mirrors the server's GRANTABLE).
 const Map<String, String> grantable = {

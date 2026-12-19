@@ -582,8 +582,9 @@
   function act(fn) { return function () { ok(); try { Promise.resolve(fn()).then(kick).catch(fail); } catch (e) { fail(e); } }; }
 
   function blockable() {
-    // Every user (non-system) app the phone reported, not just the first 12.
-    return apps.filter(function (a) { return a.blockable && !a.system; });
+    // Every app the phone reported that may be blocked (only the Locker app itself is
+    // protected server-side). System apps are included so calls/Settings/Google can be locked.
+    return apps.filter(function (a) { return a.blockable; });
   }
   // The ticked selection lives locally until Apply, so several apps can be chosen at once.
   function ensurePend() {
@@ -592,7 +593,18 @@
   function markDirty() {
     blockDirty = !(sameSet(pendBlock, policy.blockedPackages) && pendCam === (policy.cameraDisabled === true));
     var b = $('btnApplyApps'); if (b) b.disabled = !blockDirty;
-    var h = $('appDirty'); if (h) h.textContent = blockDirty ? 'Unsaved changes — press Apply' : '';
+    var h = $('appDirty'); if (h) h.textContent = blockDirty ? 'Applying…' : '';
+  }
+  // Apply the lock selection to the phone immediately (per-app lock toggles on click).
+  function applyAppsNow() {
+    if (!dev || pendBlock === null) return;
+    asked.apps = Date.now();
+    adm('POST', P() + '/app-policy', { blockedPackages: pendBlock.slice(), cameraDisabled: pendCam })
+      .then(function (r) {
+        policy = { blockedPackages: r.blockedPackages || pendBlock.slice(), cameraDisabled: !!r.cameraDisabled };
+        blockDirty = false; var h = $('appDirty'); if (h) h.textContent = 'Applied'; kick();
+      })
+      .catch(fail);
   }
   function syncToggleState() {
     $('appToggles').querySelectorAll('.sw').forEach(function (sw) {
@@ -609,19 +621,24 @@
     toggleSig = sig;
     ensurePend();
     var wrap = $('appToggles'); wrap.innerHTML = '';
-    var mk = function (label, ic, aria, key) {
+    // Each app shows its real icon and a lock toggle that applies to the phone on click.
+    var mk = function (label, iconHtml, aria, key) {
       var row = document.createElement('div'); row.className = 'toggle';
-      row.innerHTML = '<span class="lbl"><span class="ic">' + ic + '</span>' + esc(label) + '</span>';
+      row.innerHTML = '<span class="lbl"><span class="ic">' + iconHtml + '</span>' + esc(label) + '</span>';
       var sw = document.createElement('button'); sw.className = 'sw'; sw.setAttribute('aria-pressed', 'false'); sw.setAttribute('aria-label', aria);
       sw.onclick = function () {
         if (key === '__cam__') { pendCam = !pendCam; }
         else { var i = pendBlock.indexOf(key); if (i >= 0) pendBlock.splice(i, 1); else pendBlock.push(key); }
-        syncToggleState(); markDirty();
+        syncToggleState(); markDirty(); applyAppsNow();
       };
       row.appendChild(sw); wrap.appendChild(row); return sw;
     };
+    var iconFor = function (a) {
+      if (a.icon && a.icon.indexOf('data:image') === 0) return '<img src="' + a.icon + '" alt="" style="width:22px;height:22px;border-radius:5px;vertical-align:middle">';
+      return ICON[a.package] || '📦';
+    };
     shown.forEach(function (a) {
-      mk(a.label || a.package, ICON[a.package] || '📦', 'Block ' + (a.label || a.package), a.package).dataset.pkg = a.package;
+      mk(a.label || a.package, iconFor(a), 'Block ' + (a.label || a.package), a.package).dataset.pkg = a.package;
     });
     if (!q) mk('Camera', '📷', 'Block Camera', '__cam__').dataset.cam = '1';
     if (!list.length) { var h = document.createElement('div'); h.className = 'hint'; h.textContent = 'Apps appear here once the phone reports what is installed.'; wrap.appendChild(h); }

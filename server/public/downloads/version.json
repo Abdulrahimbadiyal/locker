@@ -1,4 +1,4 @@
 {
-  "client": { "versionCode": 6, "versionName": "0.6.0", "file": "locker-client.apk" },
-  "admin":  { "versionCode": 3, "versionName": "1.2.0", "file": "locker-admin.apk" }
+  "client": { "versionCode": 7, "versionName": "0.7.0", "file": "locker-client.apk" },
+  "admin":  { "versionCode": 4, "versionName": "1.3.0", "file": "locker-admin.apk" }
 }

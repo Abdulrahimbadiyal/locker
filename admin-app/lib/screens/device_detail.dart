@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../money.dart';
@@ -64,6 +65,19 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             .showSnackBar(SnackBar(content: Text('Failed: $e')));
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // Open the device's last location in Google Maps (or the system map handler).
+  Future<void> _openMaps(dynamic lat, dynamic lng) async {
+    if (lat == null || lng == null) return;
+    final uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lng');
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Could not open Maps')));
     }
   }
 
@@ -247,11 +261,17 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           if (loc != null)
             Card(
               child: ListTile(
-                leading: const Icon(Icons.location_on),
+                leading: const Icon(Icons.location_on, color: Colors.red),
                 title: Text(
                   '${loc['lat']?.toStringAsFixed(5)}, ${loc['lng']?.toStringAsFixed(5)}',
                 ),
                 subtitle: Text('last location · ${loc['at'] ?? ''}'),
+                trailing: FilledButton.icon(
+                  icon: const Icon(Icons.map, size: 18),
+                  label: const Text('Maps'),
+                  onPressed: () => _openMaps(loc['lat'], loc['lng']),
+                ),
+                onTap: () => _openMaps(loc['lat'], loc['lng']),
               ),
             ),
           const SizedBox(height: 8),

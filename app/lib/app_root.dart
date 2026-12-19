@@ -391,16 +391,8 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           amountDue: state.amountDue,
           source: state.lockSource);
     }
-    // Activated but a required permission is missing (upgrade or revoked): ask again.
-    if (_missingPerms) {
-      return PermissionsScreen(
-          permissions: perms,
-          enrolled: true,
-          onDone: () {
-            setState(() => _missingPerms = false);
-            _poll(); // report the new grants to the console straight away
-          });
-    }
+    // Activated: the phone stays usable even if a permission is missing. The customer
+    // grants anything they skipped from the Permissions tab (we never trap them).
     return StatusScreen(
         contact: state.contact,
         loan: state.loan,
@@ -410,6 +402,12 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         updateAvailable: state.updateAvailable,
         updateVersion: state.updateVersion,
         onUpdate: _doSelfUpdate,
+        permissions: perms,
+        missingPerms: _missingPerms,
+        onPermsChanged: () {
+          _checkPerms();
+          _poll(); // report fresh grants to the console
+        },
         loadAgreement: () => api.agreement(state.token!));
   }
 }
