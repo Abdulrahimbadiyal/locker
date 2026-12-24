@@ -68,6 +68,14 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
     }
   }
 
+  // Format a coordinate robustly: values can arrive as num or String from JSON.
+  // Parse, then show a fixed 5 decimals so the display is clean and aligned.
+  static String _coord(dynamic v) {
+    if (v == null) return '—';
+    final d = v is num ? v.toDouble() : double.tryParse(v.toString());
+    return d == null ? v.toString() : d.toStringAsFixed(5);
+  }
+
   // Open the device's last location in Google Maps (or the system map handler).
   Future<void> _openMaps(dynamic lat, dynamic lng) async {
     if (lat == null || lng == null) return;
@@ -105,6 +113,45 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // Honest status: without Device Owner, NOTHING is actually enforced on the
+          // phone — lock, app-block and restrictions silently do nothing. Make that loud
+          // so the admin isn't fooled by "applied" that never took effect.
+          if (!released && d['deviceOwner'] != true)
+            Card(
+              color: const Color(0xFFFFEBEE),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.warning_amber_rounded,
+                        color: Colors.red),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          Text('Not provisioned as Device Owner',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.red)),
+                          SizedBox(height: 4),
+                          Text(
+                            'Lock, app blocking and restrictions will NOT take '
+                            'effect on this phone. Commands may show "applied" '
+                            'but nothing happens. Device Owner must be set at '
+                            'setup via QR provisioning on a reset phone, or ADB '
+                            '(dpm set-device-owner). It cannot be granted later '
+                            'on a normal install.',
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           // Status card
           Card(
             child: Padding(
@@ -140,6 +187,12 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
+                  _kv(
+                    'Service',
+                    d['service_type'] == 'tracker'
+                        ? 'Phone Tracker'
+                        : 'EMI Controller',
+                  ),
                   _kv('Model', d['model']),
                   _kv('IMEI', d['imei']),
                   _kv('Reported IMEI', d['reported_imei']),
@@ -260,18 +313,35 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             ),
           if (loc != null)
             Card(
-              child: ListTile(
-                leading: const Icon(Icons.location_on, color: Colors.red),
-                title: Text(
-                  '${loc['lat']?.toStringAsFixed(5)}, ${loc['lng']?.toStringAsFixed(5)}',
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: const [
+                        Icon(Icons.location_on, color: Colors.red),
+                        SizedBox(width: 8),
+                        Text('Last location',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    // Full width so the coordinates never wrap one character per line.
+                    _kv('Latitude', _coord(loc['lat'])),
+                    _kv('Longitude', _coord(loc['lng'])),
+                    _kv('When', loc['at']?.toString() ?? ''),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        icon: const Icon(Icons.map, size: 18),
+                        label: const Text('Open in Maps'),
+                        onPressed: () => _openMaps(loc['lat'], loc['lng']),
+                      ),
+                    ),
+                  ],
                 ),
-                subtitle: Text('last location · ${loc['at'] ?? ''}'),
-                trailing: FilledButton.icon(
-                  icon: const Icon(Icons.map, size: 18),
-                  label: const Text('Maps'),
-                  onPressed: () => _openMaps(loc['lat'], loc['lng']),
-                ),
-                onTap: () => _openMaps(loc['lat'], loc['lng']),
               ),
             ),
           const SizedBox(height: 8),
@@ -325,6 +395,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                   _action(Icons.apps, 'Apps / camera', _appPolicy),
                 if (_can('set_restrictions'))
                   _action(Icons.block, 'Restrictions', _restrictions),
+                if (_can('create_device'))
+                  _action(Icons.tune, 'Controls', _controls),
               ],
             ),
             const SizedBox(height: 16),
@@ -427,6 +499,58 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
       ),
     );
     _load();
+  }
+
+  // Which controls this device may use. Turning one off stops the client from enforcing
+  // it (and the matching admin action is refused), without removing the device.
+  Future<void> _controls() async {
+    const defs = {
+      'lock': 'Remote lock / unlock',
+      'apps': 'Block apps',
+      'camera': 'Disable camera',
+      'location': 'Location tracking',
+    };
+    final cur = (_d?['controls'] is Map)
+        ? Map<String, dynamic>.from(_d!['controls'] as Map)
+        : <String, dynamic>{};
+    final state = {for (final k in defs.keys) k: cur[k] != false};
+    final saved = await showDialog<Map<String, bool>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Device controls'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final e in defs.entries)
+                  SwitchListTile(
+                    dense: true,
+                    title: Text(e.value),
+                    value: state[e.key]!,
+                    onChanged: (v) => setD(() => state[e.key] = v),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, state),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != null)
+      _do(
+        () => widget.api.setControls(widget.deviceId, saved),
+        'Controls updated',
+      );
   }
 
   Future<void> _restrictions() async {

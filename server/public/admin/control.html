@@ -358,6 +358,14 @@
           </div>
 
           <div class="group">
+            <h3>Device controls</h3>
+            <div class="group-inner">
+              <div class="grid2" id="controlToggles"></div>
+              <div class="hint">Only the controls switched on here can be used on this phone. Turning one off stops the client from enforcing it.</div>
+            </div>
+          </div>
+
+          <div class="group">
             <h3>Device restrictions</h3>
             <div class="group-inner"><div class="grid2" id="restrictToggles"></div></div>
           </div>
@@ -661,6 +669,31 @@
     });
   })();
 
+  // Per-device control set: which features the admin allows on this phone. A toggle off
+  // stops the client from enforcing it (the server masks it and refuses the matching action).
+  var DEVICE_CONTROLS = [
+    { id: 'lock', ic: '🔒', nm: 'Remote lock / unlock' },
+    { id: 'apps', ic: '🚫', nm: 'Block apps' },
+    { id: 'camera', ic: '📷', nm: 'Disable camera' },
+    { id: 'location', ic: '📍', nm: 'Location tracking' },
+  ];
+  (function buildControls() {
+    var wrap = $('controlToggles');
+    DEVICE_CONTROLS.forEach(function (c) {
+      var row = document.createElement('div'); row.className = 'toggle';
+      row.innerHTML = '<span class="lbl"><span class="ic">' + c.ic + '</span>' + c.nm + '</span>';
+      var sw = document.createElement('button'); sw.className = 'sw';
+      sw.setAttribute('aria-pressed', 'true'); sw.setAttribute('aria-label', c.nm); sw.dataset.cid = c.id;
+      sw.onclick = act(function () {
+        var cur = dev.controls || {};
+        var map = {}; DEVICE_CONTROLS.forEach(function (x) { map[x.id] = cur[x.id] !== false; });
+        map[c.id] = !map[c.id];
+        return adm('POST', '/devices/' + dev.id + '/controls', { controls: map });
+      });
+      row.appendChild(sw); wrap.appendChild(row);
+    });
+  })();
+
   function ago(iso) {
     if (!iso) return 'never';
     var s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
@@ -734,13 +767,13 @@
 
     var live = phone.live();
     $('devName').textContent = dev.model || 'Device';
-    $('devSub').textContent = 'Device #' + dev.id + ' · ' + (!dev.enrolled ? 'not activated' : dev.deviceOwner ? 'Device Owner' : live ? 'Web client 2' : 'not Device Owner') +
+    $('devSub').textContent = 'Device #' + dev.id + ' · ' + (dev.service_type === 'tracker' ? 'Phone Tracker' : 'EMI Controller') + ' · ' + (!dev.enrolled ? 'not activated' : dev.deviceOwner ? 'Device Owner' : live ? 'Web client 2' : 'not Device Owner') +
       ' · ' + (dev.online ? 'online' : dev.enrolled ? 'offline, seen ' + ago(dev.online_last_seen) : 'offline');
     if (dev.imei) $('devSub').textContent += ' · IMEI ' + dev.imei;
     $('relState').textContent = dev.released ? 'Released' + (dev.enrolled ? ': waiting for the phone to confirm.' : '. The client app can be uninstalled.')
       : !dev.enrolled ? 'Not activated yet.'
       : dev.uninstallProtected ? 'Uninstall protection is ON: the phone is Device Owner, so the customer cannot remove the client app.'
-      : 'Uninstall protection is OFF: this phone is not Device Owner' + (dev.adminActive ? ' (device admin is active, so Android asks to deactivate it first).' : ', so Android lets the customer uninstall the app.');
+      : (!live ? '⚠ NOT Device Owner: lock, app-blocking and restrictions will NOT take effect on this phone — commands may report "applied" but nothing happens. Re-provision via QR on a reset phone or ADB (dpm set-device-owner). ' : '') + 'Uninstall protection is OFF: this phone is not Device Owner' + (dev.adminActive ? ' (device admin is active, so Android asks to deactivate it first).' : ', so Android lets the customer uninstall the app.');
     // Runtime permissions the phone reported (added in client 0.4.0). Show which are still missing.
     if (dev.enrolled && dev.permissions) {
       var PERMLBL = { notifications: 'Notifications', location: 'Location', backgroundLocation: 'Background location',
@@ -779,6 +812,7 @@
     buildToggles();
     syncToggleState();
     $('restrictToggles').querySelectorAll('.sw').forEach(function (sw) { sw.setAttribute('aria-pressed', dev.restrictions[sw.dataset.rid] ? 'true' : 'false'); });
+    $('controlToggles').querySelectorAll('.sw').forEach(function (sw) { sw.setAttribute('aria-pressed', (dev.controls && dev.controls[sw.dataset.cid] === false) ? 'false' : 'true'); });
     renderLoc(); checks();
   }
 

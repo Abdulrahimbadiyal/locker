@@ -16,6 +16,8 @@ class StatusScreen extends StatefulWidget {
   final bool updateAvailable;
   final String updateVersion;
   final Future<void> Function()? onUpdate;
+  final Future<bool> Function()? onCheckUpdate;
+  final String appVersion;
   final Permissions? permissions;
   final bool missingPerms;
   final VoidCallback? onPermsChanged;
@@ -30,6 +32,8 @@ class StatusScreen extends StatefulWidget {
       this.updateAvailable = false,
       this.updateVersion = '',
       this.onUpdate,
+      this.onCheckUpdate,
+      this.appVersion = '',
       this.permissions,
       this.missingPerms = false,
       this.onPermsChanged});
@@ -67,6 +71,11 @@ class _StatusScreenState extends State<StatusScreen> {
             permissions: widget.permissions,
             enrolled: true,
             onChanged: widget.onPermsChanged),
+        _SettingsBody(
+            appVersion: widget.appVersion,
+            updateVersion: widget.updateVersion,
+            onCheckUpdate: widget.onCheckUpdate,
+            onUpdate: widget.onUpdate),
       ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
@@ -82,6 +91,10 @@ class _StatusScreenState extends State<StatusScreen> {
                   child: const Icon(Icons.verified_user_outlined)),
               selectedIcon: const Icon(Icons.verified_user),
               label: 'Permissions'),
+          const NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings),
+              label: 'Settings'),
         ],
       ),
     );
@@ -353,6 +366,109 @@ class _HomeBody extends StatelessWidget {
                             style: const TextStyle(color: Brand.muted))
                       ])),
         ]);
+  }
+}
+
+// Settings tab: current version + a manual "Check for updates" that re-syncs with the
+// server and installs the latest build if one is offered.
+class _SettingsBody extends StatefulWidget {
+  final String appVersion;
+  final String updateVersion;
+  final Future<bool> Function()? onCheckUpdate;
+  final Future<void> Function()? onUpdate;
+  const _SettingsBody(
+      {required this.appVersion,
+      this.updateVersion = '',
+      this.onCheckUpdate,
+      this.onUpdate});
+  @override
+  State<_SettingsBody> createState() => _SettingsBodyState();
+}
+
+class _SettingsBodyState extends State<_SettingsBody> {
+  bool _checking = false;
+  bool? _updateAvailable; // null until checked at least once
+
+  Future<void> _check() async {
+    if (widget.onCheckUpdate == null) return;
+    setState(() => _checking = true);
+    bool avail = false;
+    try {
+      avail = await widget.onCheckUpdate!();
+    } catch (_) {/* treat as no result */}
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _updateAvailable = avail;
+    });
+    if (!avail) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              "You're on the latest version (v${widget.appVersion}).")));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
+      Card(
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(children: [
+                      IconBadge(Icons.system_update, color: Brand.blue, size: 34),
+                      SizedBox(width: 10),
+                      Text('App updates',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w800, fontSize: 16)),
+                    ]),
+                    const SizedBox(height: 12),
+                    Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Installed version',
+                              style: TextStyle(color: Brand.muted)),
+                          Text('v${widget.appVersion}',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600)),
+                        ]),
+                    const SizedBox(height: 14),
+                    if (_updateAvailable == true)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                            color: Brand.blue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Brand.blue)),
+                        child: Row(children: [
+                          Expanded(
+                              child: Text(
+                                  'Update available${widget.updateVersion.isNotEmpty ? ' (v${widget.updateVersion})' : ''}.',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600))),
+                          const SizedBox(width: 8),
+                          _UpdateButton(onUpdate: widget.onUpdate),
+                        ]),
+                      ),
+                    SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                            onPressed: _checking ? null : _check,
+                            icon: _checking
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2))
+                                : const Icon(Icons.refresh),
+                            label: Text(_checking
+                                ? 'Checking…'
+                                : 'Check for updates'))),
+                  ]))),
+    ]);
   }
 }
 

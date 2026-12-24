@@ -204,6 +204,12 @@ class _AppPolicyScreenState extends State<AppPolicyScreen> {
                         final pkg = a['package'].toString();
                         final blockable = a['blockable'] != false;
                         final locked = _blocked.contains(pkg);
+                        void toggle(bool v) {
+                          setState(() =>
+                              v ? _blocked.add(pkg) : _blocked.remove(pkg));
+                          _applyNow();
+                        }
+
                         return ListTile(
                           dense: true,
                           leading: _appIcon(a['icon']),
@@ -213,24 +219,37 @@ class _AppPolicyScreenState extends State<AppPolicyScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          // Tap the lock to block/unblock this app immediately on the phone.
-                          trailing: IconButton(
-                            tooltip: locked ? 'Unlock (unblock)' : 'Lock (block)',
-                            icon: Icon(
-                              locked ? Icons.lock : Icons.lock_open,
-                              color: locked
-                                  ? Colors.red
-                                  : (blockable ? Colors.green : Colors.black26),
-                            ),
-                            onPressed: blockable
-                                ? () {
-                                    setState(() => locked
-                                        ? _blocked.remove(pkg)
-                                        : _blocked.add(pkg));
-                                    _applyNow();
-                                  }
-                                : null,
+                          // A clear on/off switch: ON (red) = app blocked on the phone.
+                          // Applies immediately. Protected apps can't be blocked.
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                !blockable
+                                    ? 'Protected'
+                                    : (locked ? 'Blocked' : 'Allowed'),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: !blockable
+                                      ? Colors.black38
+                                      : (locked ? Colors.red : Colors.green),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Switch(
+                                value: locked,
+                                activeColor: Colors.red,
+                                thumbIcon: WidgetStateProperty.resolveWith(
+                                  (s) => s.contains(WidgetState.selected)
+                                      ? const Icon(Icons.lock, size: 14)
+                                      : const Icon(Icons.lock_open, size: 14),
+                                ),
+                                onChanged: blockable ? toggle : null,
+                              ),
+                            ],
                           ),
+                          onTap: blockable ? () => toggle(!locked) : null,
                         );
                       },
                     ),

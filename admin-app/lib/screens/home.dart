@@ -5,6 +5,7 @@ import '../api.dart';
 import '../config.dart';
 import 'devices.dart';
 import 'customers.dart';
+import 'stores.dart';
 import 'team.dart';
 import 'new_account.dart';
 import 'reports.dart';
@@ -63,6 +64,7 @@ class _HomeScreenState extends State<HomeScreen> {
       const [];
   bool _can(String c) => _caps.contains(c);
   bool get _canTeam => _can('manage_admins');
+  bool get _isSuper => widget.me['role'] == 'super';
   bool get _canCreate => _can('create_device') && _can('create_plan');
 
   late final List<_TabDef> _tabs = [
@@ -76,6 +78,12 @@ class _HomeScreenState extends State<HomeScreen> {
       Icons.people,
       (key) => CustomersScreen(key: key, api: widget.api, me: widget.me),
     ),
+    if (_isSuper)
+      _TabDef(
+        'Stores',
+        Icons.storefront,
+        (key) => StoresScreen(key: key, api: widget.api, me: widget.me),
+      ),
     if (_canTeam)
       _TabDef(
         'Team',

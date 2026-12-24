@@ -7,6 +7,7 @@ import { logEvent, enqueue } from '../services/commands.js';
 import { loanSummary, getAcknowledgement } from '../services/loan.js';
 import { seal, open, normPan, normAadhaar, validPan, validAadhaar, validImei, maskPan, maskAadhaar } from '../services/kyc.js';
 import { scopeRetailer, insertPlan } from './admin.js';
+import { setControls } from '../services/devicecontrols.js';
 
 const genKey = () => 'LK-' + crypto.randomBytes(5).toString('hex').toUpperCase();
 
@@ -40,18 +41,26 @@ export function accountRoutes(r, db, { ownDeviceOr }) {
     if (!retailer) return res.status(400).json({ error: 'valid retailerId required' });
     const name = typeof customer.name === 'string' ? customer.name.trim() : '';
     const phone = String(customer.phone || '').replace(/[\s-]+/g, '');
+    const isTracker = device.serviceType === 'tracker';
     const pan = normPan(customer.pan), aadhaar = normAadhaar(customer.aadhaar);
     const imei = String(device.imei || '').replace(/\s+/g, '');
     if (!name) return res.status(400).json({ error: 'customer name required' });
     if (!/^\+?[0-9]{10,13}$/.test(phone)) return res.status(400).json({ error: 'customer phone must be 10 to 13 digits' });
-    if (!validPan(pan)) return res.status(400).json({ error: 'PAN must look like ABCDE1234F' });
-    if (!validAadhaar(aadhaar)) return res.status(400).json({ error: 'Aadhaar must be 12 digits' });
+    // Phone Tracker is minimal: name + mobile + IMEI, Aadhaar optional, no PAN, no EMI plan.
+    if (isTracker) {
+      if (aadhaar && !validAadhaar(aadhaar)) return res.status(400).json({ error: 'Aadhaar must be 12 digits' });
+    } else {
+      if (!validPan(pan)) return res.status(400).json({ error: 'PAN must look like ABCDE1234F' });
+      if (!validAadhaar(aadhaar)) return res.status(400).json({ error: 'Aadhaar must be 12 digits' });
+    }
     if (!validImei(imei)) return res.status(400).json({ error: 'IMEI must be 15 digits' });
     if (db.prepare('SELECT id FROM devices WHERE imei=? AND released_at IS NULL').get(imei)) {
       return res.status(409).json({ error: 'a device with this IMEI is already registered' });
     }
-    let q;
-    try { q = quote(plan); } catch (e) { return res.status(400).json({ error: e.message }); }
+    let q = null;
+    if (!isTracker) {
+      try { q = quote(plan); } catch (e) { return res.status(400).json({ error: e.message }); }
+    }
 
     // Super admins mint the activation code; a store uses one it was issued.
     let key = null;
@@ -65,13 +74,22 @@ export function accountRoutes(r, db, { ownDeviceOr }) {
       if (!key) db.prepare('INSERT INTO license_keys(key,retailer_id,status,created_at) VALUES(?,?,?,?)').run(code, retailer.id, 'assigned', now);
       const cust = db.prepare(`INSERT INTO customers(retailer_id,name,phone,address,pan_enc,pan_last4,aadhaar_enc,aadhaar_last4,created_by,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?)`).run(retailer.id, name, phone, String(customer.address || '').trim().slice(0, 300) || null,
-        seal(pan), pan.slice(-4), seal(aadhaar), aadhaar.slice(-4), req.admin.id, now);
-      const dev = db.prepare(`INSERT INTO devices(retailer_id,customer_id,imei,model,phone_number,status,lock_message,contact_number)
-        VALUES(?,?,?,?,?,'unlocked',?,?)`).run(retailer.id, cust.lastInsertRowid, imei, String(device.model || '').trim().slice(0, 80) || 'Phone', phone,
+        pan ? seal(pan) : null, pan ? pan.slice(-4) : null,
+        aadhaar ? seal(aadhaar) : null, aadhaar ? aadhaar.slice(-4) : null, req.admin.id, now);
+      const serviceType = isTracker ? 'tracker' : 'emi';
+      const dev = db.prepare(`INSERT INTO devices(retailer_id,customer_id,imei,model,phone_number,status,lock_message,contact_number,service_type)
+        VALUES(?,?,?,?,?,'unlocked',?,?,?)`).run(retailer.id, cust.lastInsertRowid, imei, String(device.model || '').trim().slice(0, 80) || 'Phone', phone,
         (typeof lockMessage === 'string' && lockMessage.trim()) || 'Please clear your overdue EMI to unlock.',
-        (typeof contactNumber === 'string' && contactNumber.trim()) || retailer.phone || null);
+        (typeof contactNumber === 'string' && contactNumber.trim()) || retailer.phone || null, serviceType);
       db.prepare('UPDATE license_keys SET device_id=? WHERE key=?').run(dev.lastInsertRowid, code);
-      insertPlan(db, dev.lastInsertRowid, q);
+      if (!isTracker && q) insertPlan(db, dev.lastInsertRowid, q);
+      // Which controls this device is allowed. Tracker is always location/anti-theft only;
+      // EMI uses whatever the admin chose on the add-device form.
+      if (isTracker) {
+        setControls(db, dev.lastInsertRowid, { lock: false, apps: false, camera: false, location: true });
+      } else if (device.controls && typeof device.controls === 'object' && !Array.isArray(device.controls)) {
+        setControls(db, dev.lastInsertRowid, device.controls);
+      }
       return { customerId: Number(cust.lastInsertRowid), deviceId: Number(dev.lastInsertRowid), enrolCode: code };
     })();
     logEvent(db, { deviceId: out.deviceId, actor: `admin:${req.admin.id}`, kind: 'account_created', detail: { customerId: out.customerId } });

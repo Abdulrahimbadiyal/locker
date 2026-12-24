@@ -13,6 +13,12 @@ class AppState extends ChangeNotifier {
   List<String> blockedPackages = const [];
   bool cameraDisabled = false;
   List<String> restrictions = const [];
+  // Which controls the admin enabled for this device (default all on until /state says).
+  bool locationEnabled = true;
+
+  void setControls(dynamic c) {
+    if (c is Map && c['location'] is bool) locationEnabled = c['location'] as bool;
+  }
 
   // A newer client build is available on the server (from /state clientUpdate).
   bool updateAvailable = false;

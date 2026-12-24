@@ -8,6 +8,7 @@ import { storeLocation } from '../services/location.js';
 import { render } from '../services/notifications.js';
 import { CONTROLS, termsVersion, loanSummary, getAcknowledgement } from '../services/loan.js';
 import { latestFor } from '../services/appversion.js';
+import { getControls } from '../services/devicecontrols.js';
 import { apkPath } from '../services/apks.js';
 import fs from 'node:fs';
 
@@ -122,10 +123,13 @@ export function deviceRouter(db) {
       .map(n => ({ id: n.id, ...render(n.template, JSON.parse(n.data_json || '{}')), kind: n.stage }));
     // alarm: true while an ALARM command is unacked and under 10 minutes old
     const alarm = !!db.prepare("SELECT 1 FROM commands WHERE device_id=? AND type='ALARM' AND status IN ('pending','sent') AND created_at > ?").get(d.id, new Date(Date.now() - 600000).toISOString());
-    res.json({ locked: d.status === 'locked', lockMessage: d.lock_message, contact: d.contact_number,
-      blockedPackages: pol.blockedPackages, cameraDisabled: pol.cameraDisabled, pendingNotifications, alarm,
-      restrictions: getRestrictions(db, d.id), offlineLockAfter: safeOfflineLockAfter(d.id),
-      loan: safeLoan(d.id), clientUpdate: latestFor('client', req) });
+    // Mask anything the admin disabled for this device, so a turned-off control is never
+    // enforced on the phone no matter how a status/policy row got set.
+    const ctl = getControls(db, d.id);
+    res.json({ locked: d.status === 'locked' && ctl.lock, lockMessage: d.lock_message, contact: d.contact_number,
+      blockedPackages: ctl.apps ? pol.blockedPackages : [], cameraDisabled: ctl.camera && pol.cameraDisabled, pendingNotifications, alarm,
+      restrictions: getRestrictions(db, d.id), offlineLockAfter: ctl.lock ? safeOfflineLockAfter(d.id) : null,
+      controls: ctl, loan: safeLoan(d.id), clientUpdate: latestFor('client', req) });
   });
 
   // Download an admin-pushed APK (for an INSTALL_APP command). Device-authed.

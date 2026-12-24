@@ -13,6 +13,7 @@ import { getRestrictions, setRestrictions } from '../services/restrictions.js';
 import { LOCATION_HISTORY_CAP } from '../services/location.js';
 import { getPickerList, getPolicy, setPolicy, isBlockable } from '../services/apppolicy.js';
 import { loanSummary, getAcknowledgement } from '../services/loan.js';
+import { getControls, setControls, DEVICE_CONTROLS } from '../services/devicecontrols.js';
 import { accountRoutes } from './accounts.js';
 import { latestFor } from '../services/appversion.js';
 import { APKS_DIR, ensureApksDir, apkPath } from '../services/apks.js';
@@ -93,7 +94,7 @@ export function adminRouter(db) {
   });
 
   r.post('/devices', requireCapability('create_device'), (req, res) => {
-    const { licenseKey, imei, model, phoneNumber, lockMessage, contactNumber } = req.body || {};
+    const { licenseKey, imei, model, phoneNumber, lockMessage, contactNumber, controls } = req.body || {};
     if (!licenseKey) return res.status(400).json({ error: 'licenseKey required' });
     const key = db.prepare("SELECT * FROM license_keys WHERE key=?").get(licenseKey);
     if (!key || key.status === 'activated') return res.status(400).json({ error: 'invalid or used key' });
@@ -102,6 +103,10 @@ export function adminRouter(db) {
     const info = db.prepare(`INSERT INTO devices(retailer_id,imei,model,phone_number,status,lock_message,contact_number)
       VALUES(?,?,?,?,'unlocked',?,?)`).run(key.retailer_id, imei, model, phoneNumber, lockMessage || 'EMI overdue', contactNumber || null);
     db.prepare('UPDATE license_keys SET device_id=? WHERE key=?').run(info.lastInsertRowid, licenseKey);
+    // What this device is allowed to do: the admin picks the controls at add time (default all on).
+    if (controls && typeof controls === 'object' && !Array.isArray(controls)) {
+      setControls(db, info.lastInsertRowid, controls);
+    }
     logEvent(db, { deviceId: info.lastInsertRowid, actor: `admin:${req.admin.id}`, kind: 'device_enrolled', detail: { imei, model } });
     res.status(201).json({ id: info.lastInsertRowid, status: 'unlocked', enrolCode: licenseKey });
   });
@@ -135,6 +140,7 @@ export function adminRouter(db) {
         uninstallProtected: !!device_token_hash && !!device_owner,
         retailerName: db.prepare('SELECT name FROM retailers WHERE id=?').get(d.retailer_id)?.name || null,
         enrolled: !!device_token_hash, deviceOwner: !!device_owner, appVersion: app_version || null, applied, permissions,
+        controls: getControls(db, d.id),
         loan: loanSummary(db, d.id, now),
         acknowledged: !!ack, customerName: ack?.customerName || null, acknowledgedAt: ack?.agreedAt || null };
     }));
@@ -199,6 +205,7 @@ export function adminRouter(db) {
   // Ask the device for a fresh fix: it reports its location when it takes this command.
   r.post('/devices/:id/locate', (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    if (!getControls(db, dev.id).location) return res.status(409).json({ error: 'location tracking is disabled for this device' });
     const commandId = enqueue(db, dev.id, 'PING', { locate: true });
     logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'location_requested' });
     res.json({ commandId, requestedAt: new Date().toISOString() });
@@ -258,10 +265,31 @@ export function adminRouter(db) {
         return res.status(400).json({ error: 'invalid package' });
       }
     }
+    const ctl = getControls(db, dev.id);
+    if (blockedPackages.length > 0 && !ctl.apps) return res.status(409).json({ error: 'app blocking is disabled for this device' });
+    if (cameraDisabled === true && !ctl.camera) return res.status(409).json({ error: 'camera control is disabled for this device' });
     const cam = cameraDisabled === true;
     const stored = setPolicy(db, dev.id, blockedPackages, cam);
     logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'app_policy_set', detail: { blocked: stored.length, cameraDisabled: cam } });
     res.json({ ok: true, blockedPackages: stored, cameraDisabled: cam });
+  });
+
+  // Per-device control set: which features the admin has enabled for this phone.
+  r.get('/devices/:id/controls', (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    res.json({ controls: getControls(db, dev.id), available: DEVICE_CONTROLS });
+  });
+
+  r.post('/devices/:id/controls', requireCapability('create_device'), (req, res) => {
+    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    const controls = req.body?.controls ?? req.body;
+    if (!controls || typeof controls !== 'object' || Array.isArray(controls)) {
+      return res.status(400).json({ error: 'controls object required' });
+    }
+    const stored = setControls(db, dev.id, controls);
+    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'controls_set',
+      detail: { enabled: Object.keys(stored).filter(k => stored[k]) } });
+    res.json({ ok: true, controls: stored });
   });
 
   r.get('/devices/:id/restrictions', (req, res) => {
@@ -286,6 +314,7 @@ export function adminRouter(db) {
 
   r.post('/devices/:id/lock', (req, res) => {
     const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+    if (!getControls(db, dev.id).lock) return res.status(409).json({ error: 'remote lock is disabled for this device' });
     db.prepare("UPDATE devices SET status='locked' WHERE id=?").run(dev.id);
     const commandId = enqueue(db, dev.id, 'LOCK', { message: dev.lock_message });
     logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'locked' });

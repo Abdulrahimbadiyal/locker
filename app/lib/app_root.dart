@@ -139,6 +139,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       state.setLocked(desired);
       state.setLoan(s['loan'] as Map<String, dynamic>?);
       state.setUpdate(s['clientUpdate']);
+      state.setControls(s['controls']);
       try {
         if (desired) {
           await bridge.lock(state.lockMessage);
@@ -218,6 +219,8 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   }
 
   Future<void> _reportLocation(String t) async {
+    // Honour the admin's per-device setting: no location when tracking is turned off.
+    if (!state.locationEnabled) return;
     try {
       final loc = await bridge.readLocation();
       if (loc != null)
@@ -231,6 +234,13 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final url = state.updateUrl;
     if (url == null || url.isEmpty) return;
     await bridge.installApk(url);
+  }
+
+  // Manual "Check for updates" from Settings: re-sync with the server (which refreshes
+  // the clientUpdate field) and report whether a newer build is offered.
+  Future<bool> _checkUpdate() async {
+    await _syncState();
+    return state.updateAvailable;
   }
 
   Future<void> _release() async {
@@ -402,6 +412,8 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         updateAvailable: state.updateAvailable,
         updateVersion: state.updateVersion,
         onUpdate: _doSelfUpdate,
+        onCheckUpdate: _checkUpdate,
+        appVersion: appVersion,
         permissions: perms,
         missingPerms: _missingPerms,
         onPermsChanged: () {

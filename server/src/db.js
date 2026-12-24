@@ -144,6 +144,10 @@ export function openDb(path = process.env.DB_PATH || 'locker.sqlite') {
   if (!devCols.includes('device_owner')) db.exec('ALTER TABLE devices ADD COLUMN device_owner INTEGER');
   if (!devCols.includes('app_version')) db.exec('ALTER TABLE devices ADD COLUMN app_version TEXT');
   if (!devCols.includes('applied_json')) db.exec('ALTER TABLE devices ADD COLUMN applied_json TEXT');
+  // Per-device control set chosen by the admin when adding the device (null = all enabled).
+  if (!devCols.includes('controls_json')) db.exec('ALTER TABLE devices ADD COLUMN controls_json TEXT');
+  // Service type: 'emi' (EMI Phone Controller) or 'tracker' (Phone Tracker). Default 'emi'.
+  if (!devCols.includes('service_type')) db.exec("ALTER TABLE devices ADD COLUMN service_type TEXT NOT NULL DEFAULT 'emi'");
   const conCols = db.prepare('PRAGMA table_info(consents)').all().map(c => c.name);
   if (!conCols.includes('ack_json')) db.exec('ALTER TABLE consents ADD COLUMN ack_json TEXT');
   // Customer accounts, IMEI binding, release

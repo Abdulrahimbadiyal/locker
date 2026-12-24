@@ -31,6 +31,36 @@ class _NewAccountScreenState extends State<NewAccountScreen> {
   bool _feeFinanced = false;
   bool get _isSuper => widget.me['role'] == 'super';
 
+  // What this device will be allowed to do. The admin picks here at add time; editable
+  // later from the device screen. All on by default.
+  final Map<String, bool> _controls = {
+    'lock': true,
+    'apps': true,
+    'camera': true,
+    'location': true,
+  };
+  static const List<(String, String, IconData)> _controlDefs = [
+    ('lock', 'Remote lock / unlock', Icons.lock_outline),
+    ('apps', 'Block apps', Icons.block),
+    ('camera', 'Disable camera', Icons.no_photography_outlined),
+    ('location', 'Location tracking', Icons.location_on_outlined),
+  ];
+
+  // Service type: 'emi' = full EMI Phone Controller; 'tracker' = Phone Tracker
+  // (location / anti-theft only — no lock, app-block or camera control).
+  // Both still carry an EMI plan. Picking a type presets the controls below.
+  String _serviceType = 'emi';
+  void _applyServiceType(String t) {
+    setState(() {
+      _serviceType = t;
+      final tracker = t == 'tracker';
+      _controls['lock'] = !tracker;
+      _controls['apps'] = !tracker;
+      _controls['camera'] = !tracker;
+      _controls['location'] = true;
+    });
+  }
+
   List<Map<String, dynamic>> _stores = [];
   int? _retailerId;
   Map<String, dynamic>? _quote;
@@ -112,7 +142,12 @@ class _NewAccountScreenState extends State<NewAccountScreen> {
           'aadhaar': _aadhaar.text.trim(),
           'address': _address.text.trim(),
         },
-        'device': {'imei': _imei.text.trim(), 'model': _model.text.trim()},
+        'device': {
+          'imei': _imei.text.trim(),
+          'model': _model.text.trim(),
+          'serviceType': _serviceType,
+          'controls': _controls,
+        },
         'plan': _planBody(),
         if (_isSuper) 'retailerId': _retailerId,
         if (_lockMessage.text.trim().isNotEmpty)
@@ -158,16 +193,19 @@ class _NewAccountScreenState extends State<NewAccountScreen> {
     }
   }
 
-  bool get _valid =>
-      _name.text.trim().isNotEmpty &&
-      _phone.text.trim().isNotEmpty &&
-      _pan.text.trim().isNotEmpty &&
-      _aadhaar.text.trim().isNotEmpty &&
-      _imei.text.trim().length == 15 &&
-      _paise(_price) > 0 &&
-      (int.tryParse(_months.text.trim()) ?? 0) >= 1 &&
-      (!_isSuper || _retailerId != null) &&
-      _quote != null;
+  bool get _valid {
+    final base = _name.text.trim().isNotEmpty &&
+        _phone.text.trim().isNotEmpty &&
+        _imei.text.trim().length == 15 &&
+        (!_isSuper || _retailerId != null);
+    if (_serviceType == 'tracker') return base; // minimal: name + phone + IMEI
+    return base &&
+        _pan.text.trim().isNotEmpty &&
+        _aadhaar.text.trim().isNotEmpty &&
+        _paise(_price) > 0 &&
+        (int.tryParse(_months.text.trim()) ?? 0) >= 1 &&
+        _quote != null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -176,6 +214,33 @@ class _NewAccountScreenState extends State<NewAccountScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          _section('Service type'),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(
+                value: 'emi',
+                label: Text('EMI Controller'),
+                icon: Icon(Icons.phonelink_lock),
+              ),
+              ButtonSegment(
+                value: 'tracker',
+                label: Text('Phone Tracker'),
+                icon: Icon(Icons.my_location),
+              ),
+            ],
+            selected: {_serviceType},
+            onSelectionChanged: (s) => _applyServiceType(s.first),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 4),
+            child: Text(
+              _serviceType == 'tracker'
+                  ? 'Anti-theft / location only — no lock, app-block or camera control.'
+                  : 'Full EMI management — lock, app-block, camera and location.',
+              style: const TextStyle(fontSize: 12.5, color: Colors.black54),
+            ),
+          ),
+          const SizedBox(height: 12),
           if (_isSuper) ...[
             _section('Store'),
             DropdownButtonFormField<int>(
@@ -198,20 +263,35 @@ class _NewAccountScreenState extends State<NewAccountScreen> {
           _section('Customer'),
           _field(_name, 'Full name'),
           _field(_phone, 'Phone', keyboard: TextInputType.phone),
-          _field(_pan, 'PAN (ABCDE1234F)', caps: true),
+          if (_serviceType != 'tracker')
+            _field(_pan, 'PAN (ABCDE1234F)', caps: true),
           _field(
             _aadhaar,
-            'Aadhaar (12 digits)',
+            _serviceType == 'tracker'
+                ? 'Aadhaar (optional)'
+                : 'Aadhaar (12 digits)',
             keyboard: TextInputType.number,
           ),
-          _field(_address, 'Address (optional)'),
+          if (_serviceType != 'tracker')
+            _field(_address, 'Address (optional)'),
           const SizedBox(height: 12),
           _section('Device'),
           _field(_imei, 'IMEI (15 digits)', keyboard: TextInputType.number),
           _field(_model, 'Model (optional)'),
           const SizedBox(height: 12),
-          _section('EMI plan'),
-          _field(_price, 'Phone price (₹)', keyboard: TextInputType.number),
+          if (_serviceType == 'tracker')
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Phone Tracker: anti-theft / location only. No EMI plan, no app '
+                'lock or camera control. Enrol the phone with the activation '
+                'code (or scan) as usual.',
+                style: TextStyle(fontSize: 12.5, color: Colors.black54),
+              ),
+            ),
+          if (_serviceType != 'tracker') ...[
+            _section('EMI plan'),
+            _field(_price, 'Phone price (₹)', keyboard: TextInputType.number),
           _field(
             _down,
             'Advance / down payment (₹)',
@@ -259,8 +339,11 @@ class _NewAccountScreenState extends State<NewAccountScreen> {
             },
           ),
           _field(_lockMessage, 'Lock-screen message (optional)'),
+          const SizedBox(height: 16),
+          _controlsCard(),
           const SizedBox(height: 12),
           _quoteCard(),
+          ],
           if (_createError != null) ...[
             const SizedBox(height: 10),
             Text(
@@ -349,6 +432,42 @@ class _NewAccountScreenState extends State<NewAccountScreen> {
     child: Text(
       t,
       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+    ),
+  );
+
+  // Which controls this device is allowed to use. The client only enforces the ones
+  // switched on here; they can be changed later from the device screen.
+  Widget _controlsCard() => Card(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 8, 4, 0),
+            child: Text(
+              'Controls for this device',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 2, 4, 6),
+            child: Text(
+              'Only the controls you switch on can be used on this phone.',
+              style: TextStyle(color: Colors.grey, fontSize: 12),
+            ),
+          ),
+          for (final d in _controlDefs)
+            SwitchListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              secondary: Icon(d.$3),
+              title: Text(d.$2),
+              value: _controls[d.$1] ?? true,
+              onChanged: (v) => setState(() => _controls[d.$1] = v),
+            ),
+        ],
+      ),
     ),
   );
 

@@ -60,12 +60,140 @@ class _TeamScreenState extends State<TeamScreen> {
                 itemBuilder: (context, i) => _tile(_admins[i]),
               ),
             ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addMember,
-        icon: const Icon(Icons.person_add),
-        label: const Text('Add member'),
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (_isSuper) ...[
+            FloatingActionButton.extended(
+              heroTag: 'addStore',
+              onPressed: _addStore,
+              icon: const Icon(Icons.storefront),
+              label: const Text('Add store'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          FloatingActionButton.extended(
+            heroTag: 'addMember',
+            onPressed: _addMember,
+            icon: const Icon(Icons.person_add),
+            label: const Text('Add member'),
+          ),
+        ],
       ),
     );
+  }
+
+  // Platform (super) admins create a store, then optionally its first store-admin
+  // login in the same step. Store admins then manage their own customers and team.
+  Future<void> _addStore() async {
+    final name = TextEditingController();
+    final phone = TextEditingController();
+    final adminEmail = TextEditingController();
+    final adminName = TextEditingController();
+    final adminPassword = TextEditingController();
+    bool withAdmin = true;
+    String? error;
+
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Add store'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: name,
+                  decoration: const InputDecoration(labelText: 'Store name'),
+                ),
+                TextField(
+                  controller: phone,
+                  decoration:
+                      const InputDecoration(labelText: 'Store phone (optional)'),
+                  keyboardType: TextInputType.phone,
+                ),
+                const SizedBox(height: 4),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: withAdmin,
+                  title: const Text('Create a store-admin login now'),
+                  onChanged: (v) => setD(() => withAdmin = v ?? false),
+                ),
+                if (withAdmin) ...[
+                  TextField(
+                    controller: adminName,
+                    decoration:
+                        const InputDecoration(labelText: 'Store admin name'),
+                  ),
+                  TextField(
+                    controller: adminEmail,
+                    decoration:
+                        const InputDecoration(labelText: 'Store admin email'),
+                    keyboardType: TextInputType.emailAddress,
+                  ),
+                  TextField(
+                    controller: adminPassword,
+                    decoration: const InputDecoration(
+                        labelText: 'Password (8+ chars)'),
+                    obscureText: true,
+                  ),
+                ],
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(error!,
+                        style: const TextStyle(color: Colors.red)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (name.text.trim().isEmpty) {
+                  setD(() => error = 'Store name is required');
+                  return;
+                }
+                if (withAdmin &&
+                    (adminEmail.text.trim().isEmpty ||
+                        adminPassword.text.length < 8)) {
+                  setD(() => error =
+                      'Store admin needs an email and an 8+ char password');
+                  return;
+                }
+                try {
+                  final store = await widget.api.createRetailer(
+                    name.text.trim(),
+                    phone.text.trim().isEmpty ? null : phone.text.trim(),
+                  );
+                  if (withAdmin) {
+                    await widget.api.createAdmin({
+                      'name': adminName.text.trim(),
+                      'email': adminEmail.text.trim(),
+                      'password': adminPassword.text,
+                      'role': 'retailer',
+                      'retailerId': store['id'],
+                    });
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (e) {
+                  setD(() => error = e.toString());
+                }
+              },
+              child: const Text('Create'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (created == true) await _load();
   }
 
   Widget _tile(Map<String, dynamic> a) {

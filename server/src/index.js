@@ -1,6 +1,6 @@
 import { openDb } from './db.js';
 import { createApp } from './app.js';
-import { seedSuperAdmin } from './seed.js';
+import { seedSuperAdmin, seedDemoStores } from './seed.js';
 
 const secret = process.env.JWT_SECRET;
 if (!secret || secret === 'change-me-in-production') {
@@ -9,5 +9,6 @@ if (!secret || secret === 'change-me-in-production') {
 
 const db = openDb();
 seedSuperAdmin(db);
+seedDemoStores(db);
 const port = Number(process.env.PORT || 4000);
 createApp(db).listen(port, () => console.log(`locker server on :${port}`));

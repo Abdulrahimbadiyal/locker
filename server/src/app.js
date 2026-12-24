@@ -45,7 +45,8 @@ export function createApp(db) {
   const downloadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'downloads');
   app.get('/downloads', (req, res) => {
     let files = [];
-    try { files = fs.readdirSync(downloadsDir).filter(f => !f.startsWith('.')); } catch { /* none */ }
+    // Only the installable APKs are listed; support files like version.json stay hidden.
+    try { files = fs.readdirSync(downloadsDir).filter(f => !f.startsWith('.') && f.endsWith('.apk')); } catch { /* none */ }
     const esc = (x) => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const isAdmin = (f) => /admin/i.test(f);
     const link = (f) => `<li><a class="btn" href="/downloads/${encodeURIComponent(f)}">${esc(f)}</a></li>`;
@@ -69,6 +70,9 @@ export function createApp(db) {
         res.set('Content-Type', 'application/vnd.android.package-archive');
         res.set('Content-Disposition', `attachment; filename="${path.basename(file)}"`);
         res.set('Cache-Control', 'no-cache');
+      } else if (file.endsWith('version.json')) {
+        // The update manifest must never be served stale, so existing clients see new builds.
+        res.set('Cache-Control', 'no-cache');
       }
     },
   }));
@@ -76,10 +80,12 @@ export function createApp(db) {
   const spa = path.join(__dir, '..', 'public', 'admin');
   // /admin is the Locker Control console. The older React panel stays at /admin/index.html.
   // (Express matches '/admin' and '/admin/' with one route, so tell them apart by the URL.)
+  // Admin console HTML must revalidate so a redeployed console reaches admins at once.
+  const noCacheHtml = (res, file) => { if (file.endsWith('.html')) res.set('Cache-Control', 'no-cache'); };
   app.get('/admin', (req, res) => (req.originalUrl.split('?')[0].endsWith('/')
-    ? res.sendFile(path.join(spa, 'control.html')) : res.redirect('/admin/')));
-  app.use('/admin', express.static(spa, { redirect: false }));
-  app.get('/admin/*', (req, res) => res.sendFile(path.join(spa, 'index.html')));
+    ? res.set('Cache-Control', 'no-cache').sendFile(path.join(spa, 'control.html')) : res.redirect('/admin/')));
+  app.use('/admin', express.static(spa, { redirect: false, setHeaders: noCacheHtml }));
+  app.get('/admin/*', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(path.join(spa, 'index.html')));
 
   app.locals.db = db;
   return app;

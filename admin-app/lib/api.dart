@@ -97,6 +97,10 @@ class AdminApi {
   Future<void> unlock(int id) => _post('/api/admin/devices/$id/unlock');
   Future<void> locate(int id) => _post('/api/admin/devices/$id/locate');
 
+  /// Which controls are enabled for a device (lock / apps / camera / location).
+  Future<void> setControls(int id, Map<String, bool> controls) =>
+      _post('/api/admin/devices/$id/controls', {'controls': controls});
+
   /// Latest published client/admin app versions, for the update banner.
   Future<Map<String, dynamic>> appVersions() async =>
       Map<String, dynamic>.from((await _get('/api/admin/app-versions')) ?? {});
@@ -191,6 +195,9 @@ class AdminApi {
       (await _get('/api/admin/retailers') as List)
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
+  Future<Map<String, dynamic>> createRetailer(String name, String? phone) async =>
+      Map<String, dynamic>.from(
+          await _post('/api/admin/retailers', {'name': name, 'phone': phone}));
   Future<List<Map<String, dynamic>>> admins() async =>
       (await _get('/api/admin/admins') as List)
           .map((e) => Map<String, dynamic>.from(e))
