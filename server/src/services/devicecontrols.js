@@ -14,8 +14,8 @@ export const DEVICE_CONTROLS = [
 const KEYS = DEVICE_CONTROLS.map(c => c.key);
 
 // The stored set merged over the all-enabled default.
-export function getControls(db, deviceId) {
-  const row = db.prepare('SELECT controls_json FROM devices WHERE id=?').get(deviceId);
+export async function getControls(db, deviceId) {
+  const row = await db.prepare('SELECT controls_json FROM devices WHERE id=?').get(deviceId);
   const out = {};
   for (const k of KEYS) out[k] = true;
   if (row && row.controls_json) {
@@ -28,11 +28,11 @@ export function getControls(db, deviceId) {
 }
 
 // Merge a partial {key:bool} over the current set and persist it.
-export function setControls(db, deviceId, partial) {
-  const cur = getControls(db, deviceId);
+export async function setControls(db, deviceId, partial) {
+  const cur = await getControls(db, deviceId);
   if (partial && typeof partial === 'object' && !Array.isArray(partial)) {
     for (const k of KEYS) if (typeof partial[k] === 'boolean') cur[k] = partial[k];
   }
-  db.prepare('UPDATE devices SET controls_json=? WHERE id=?').run(JSON.stringify(cur), deviceId);
+  await db.prepare('UPDATE devices SET controls_json=? WHERE id=?').run(JSON.stringify(cur), deviceId);
   return cur;
 }

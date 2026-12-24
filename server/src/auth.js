@@ -30,13 +30,15 @@ export function requireAdmin(req, res, next) {
 }
 
 export function requireDevice(db) {
-  return (req, res, next) => {
-    const h = req.headers.authorization || '';
-    const raw = h.startsWith('Bearer ') ? h.slice(7) : null;
-    if (!raw) return res.status(401).json({ error: 'no token' });
-    const device = db.prepare('SELECT * FROM devices WHERE device_token_hash=?').get(hashToken(raw));
-    if (!device) return res.status(401).json({ error: 'bad token' });
-    req.device = device;
-    next();
+  return async (req, res, next) => {
+    try {
+      const h = req.headers.authorization || '';
+      const raw = h.startsWith('Bearer ') ? h.slice(7) : null;
+      if (!raw) return res.status(401).json({ error: 'no token' });
+      const device = await db.prepare('SELECT * FROM devices WHERE device_token_hash=?').get(hashToken(raw));
+      if (!device) return res.status(401).json({ error: 'bad token' });
+      req.device = device;
+      next();
+    } catch (e) { next(e); }
   };
 }

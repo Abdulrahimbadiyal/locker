@@ -1,11 +1,11 @@
 import bcrypt from 'bcryptjs';
 
-export function seedSuperAdmin(db, opts = {}) {
+export async function seedSuperAdmin(db, opts = {}) {
   const email = opts.email || process.env.SUPER_ADMIN_EMAIL || 'admin@locker.test';
   const password = opts.password || process.env.SUPER_ADMIN_PASSWORD || 'admin1234';
-  const exists = db.prepare('SELECT id FROM admins WHERE email=?').get(email);
+  const exists = await db.prepare('SELECT id FROM admins WHERE email=?').get(email);
   if (exists) return exists.id;
-  const info = db.prepare('INSERT INTO admins(email,password_hash,role,created_at) VALUES(?,?,?,?)')
+  const info = await db.prepare('INSERT INTO admins(email,password_hash,role,created_at) VALUES(?,?,?,?)')
     .run(email, bcrypt.hashSync(password, 10), 'super', new Date().toISOString());
   return info.lastInsertRowid;
 }
@@ -13,7 +13,7 @@ export function seedSuperAdmin(db, opts = {}) {
 // Demo store admins for testing the store-admin experience. Idempotent: creates a
 // store + its store-admin login only when the login's email is not already present.
 // These are demo credentials only; change or remove them before real use.
-export function seedDemoStores(db) {
+export async function seedDemoStores(db) {
   const now = new Date().toISOString();
   const demos = [
     { store: 'Demo Mobiles (Store 1)', phone: '9000000001', email: 'store1@locker.test', name: 'Demo Store 1 Admin' },
@@ -22,13 +22,13 @@ export function seedDemoStores(db) {
   const password = process.env.DEMO_STORE_PASSWORD || 'store1234';
   const created = [];
   for (const d of demos) {
-    if (db.prepare('SELECT id FROM admins WHERE email=?').get(d.email)) continue;
-    let store = db.prepare('SELECT id FROM retailers WHERE name=?').get(d.store);
+    if (await db.prepare('SELECT id FROM admins WHERE email=?').get(d.email)) continue;
+    let store = await db.prepare('SELECT id FROM retailers WHERE name=?').get(d.store);
     if (!store) {
-      const info = db.prepare('INSERT INTO retailers(name,phone,created_at) VALUES(?,?,?)').run(d.store, d.phone, now);
+      const info = await db.prepare('INSERT INTO retailers(name,phone,created_at) VALUES(?,?,?)').run(d.store, d.phone, now);
       store = { id: Number(info.lastInsertRowid) };
     }
-    db.prepare('INSERT INTO admins(retailer_id,email,password_hash,role,created_at,permissions_json,name) VALUES(?,?,?,?,?,?,?)')
+    await db.prepare('INSERT INTO admins(retailer_id,email,password_hash,role,created_at,permissions_json,name) VALUES(?,?,?,?,?,?,?)')
       .run(store.id, d.email, bcrypt.hashSync(password, 10), 'retailer', now, '[]', d.name);
     created.push(d.email);
   }

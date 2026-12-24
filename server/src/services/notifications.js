@@ -18,21 +18,21 @@ export function render(template, data = {}) {
 }
 
 export class StubNotificationProvider {
-  send(db, { deviceId, instalmentId = null, channel = 'push', stage, template, data = {} }) {
+  async send(db, { deviceId, instalmentId = null, channel = 'push', stage, template, data = {} }) {
     const now = new Date().toISOString();
-    const info = db.prepare(`INSERT OR IGNORE INTO notifications(device_id,instalment_id,channel,stage,template,data_json,created_at,status)
+    const info = await db.prepare(`INSERT IGNORE INTO notifications(device_id,instalment_id,channel,stage,template,data_json,created_at,status)
       VALUES(?,?,?,?,?,?,?,'pending')`)
       .run(deviceId, instalmentId, channel, stage, template, JSON.stringify(data), now);
     if (!info.changes) {
       // unique (instalment_id, stage) already satisfied: return the existing row, created: false
-      return { ...db.prepare('SELECT * FROM notifications WHERE instalment_id=? AND stage=?').get(instalmentId, stage), created: false };
+      return { ...(await db.prepare('SELECT * FROM notifications WHERE instalment_id=? AND stage=?').get(instalmentId, stage)), created: false };
     }
     // the stub has no transport, so an sms counts as sent at once; push waits for the device ack
     if (channel === 'sms') {
-      db.prepare("UPDATE notifications SET status='sent', sent_at=? WHERE id=?").run(now, info.lastInsertRowid);
+      await db.prepare("UPDATE notifications SET status='sent', sent_at=? WHERE id=?").run(now, info.lastInsertRowid);
     }
-    logEvent(db, { deviceId, kind: 'notification', detail: { channel, stage, template } });
-    return { ...db.prepare('SELECT * FROM notifications WHERE id=?').get(info.lastInsertRowid), created: true };
+    await logEvent(db, { deviceId, kind: 'notification', detail: { channel, stage, template } });
+    return { ...(await db.prepare('SELECT * FROM notifications WHERE id=?').get(info.lastInsertRowid)), created: true };
   }
 }
 

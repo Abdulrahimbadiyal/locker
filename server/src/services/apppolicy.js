@@ -7,7 +7,7 @@ export const DENYLIST = new Set([
 
 export const isBlockable = (pkg) => !!pkg && !DENYLIST.has(pkg);
 
-export function reportApps(db, deviceId, apps) {
+export async function reportApps(db, deviceId, apps) {
   const now = new Date().toISOString();
   const valid = (Array.isArray(apps) ? apps : [])
     .filter(a => a && typeof a.package === 'string' && a.package.trim() !== '')
@@ -18,37 +18,37 @@ export function reportApps(db, deviceId, apps) {
       icon: typeof a.icon === 'string' && a.icon.length > 0 && a.icon.length < 200000 ? a.icon : null,
     }));
   if (valid.length === 0) return 0; // never wipe the picker list on an empty/bad report
-  db.transaction(() => {
+  await db.transaction(async (tx) => {
     // Preserve any icon we already have if this report omits it (some reports are label-only).
     const prevIcon = new Map(
-      db.prepare('SELECT package, icon FROM device_apps WHERE device_id=?').all(deviceId).map(r => [r.package, r.icon]));
-    db.prepare('DELETE FROM device_apps WHERE device_id=?').run(deviceId);
-    const ins = db.prepare('INSERT OR REPLACE INTO device_apps(device_id,package,label,is_system,icon,reported_at) VALUES(?,?,?,?,?,?)');
-    for (const a of valid) ins.run(deviceId, a.package, a.label || null, a.system ? 1 : 0, a.icon || prevIcon.get(a.package) || null, now);
-  })();
+      (await tx.prepare('SELECT package, icon FROM device_apps WHERE device_id=?').all(deviceId)).map(r => [r.package, r.icon]));
+    await tx.prepare('DELETE FROM device_apps WHERE device_id=?').run(deviceId);
+    const ins = tx.prepare('REPLACE INTO device_apps(device_id,package,label,is_system,icon,reported_at) VALUES(?,?,?,?,?,?)');
+    for (const a of valid) await ins.run(deviceId, a.package, a.label || null, a.system ? 1 : 0, a.icon || prevIcon.get(a.package) || null, now);
+  });
   return new Set(valid.map(a => a.package)).size;
 }
 
-export function setPolicy(db, deviceId, blockedPackages, cameraDisabled) {
+export async function setPolicy(db, deviceId, blockedPackages, cameraDisabled) {
   const unique = [...new Set(blockedPackages)];
   const now = new Date().toISOString();
-  db.transaction(() => {
-    db.prepare('DELETE FROM blocked_apps WHERE device_id=?').run(deviceId);
-    const ins = db.prepare('INSERT OR REPLACE INTO blocked_apps(device_id,package,created_at) VALUES(?,?,?)');
-    for (const p of unique) ins.run(deviceId, p, now);
-    db.prepare('UPDATE devices SET camera_disabled=? WHERE id=?').run(cameraDisabled ? 1 : 0, deviceId);
-  })();
+  await db.transaction(async (tx) => {
+    await tx.prepare('DELETE FROM blocked_apps WHERE device_id=?').run(deviceId);
+    const ins = tx.prepare('REPLACE INTO blocked_apps(device_id,package,created_at) VALUES(?,?,?)');
+    for (const p of unique) await ins.run(deviceId, p, now);
+    await tx.prepare('UPDATE devices SET camera_disabled=? WHERE id=?').run(cameraDisabled ? 1 : 0, deviceId);
+  });
   return unique;
 }
 
-export function getPolicy(db, deviceId) {
-  const blockedPackages = db.prepare('SELECT package FROM blocked_apps WHERE device_id=? ORDER BY package').all(deviceId).map(r => r.package).filter(isBlockable);
-  const dev = db.prepare('SELECT camera_disabled FROM devices WHERE id=?').get(deviceId);
+export async function getPolicy(db, deviceId) {
+  const blockedPackages = (await db.prepare('SELECT package FROM blocked_apps WHERE device_id=? ORDER BY package').all(deviceId)).map(r => r.package).filter(isBlockable);
+  const dev = await db.prepare('SELECT camera_disabled FROM devices WHERE id=?').get(deviceId);
   return { blockedPackages, cameraDisabled: !!(dev && dev.camera_disabled) };
 }
 
-export function getPickerList(db, deviceId) {
-  const blocked = new Set(db.prepare('SELECT package FROM blocked_apps WHERE device_id=?').all(deviceId).map(r => r.package));
-  return db.prepare('SELECT package,label,is_system,icon FROM device_apps WHERE device_id=? ORDER BY is_system, label').all(deviceId)
+export async function getPickerList(db, deviceId) {
+  const blocked = new Set((await db.prepare('SELECT package FROM blocked_apps WHERE device_id=?').all(deviceId)).map(r => r.package));
+  return (await db.prepare('SELECT package,label,is_system,icon FROM device_apps WHERE device_id=? ORDER BY is_system, label').all(deviceId))
     .map(a => ({ package: a.package, label: a.label, system: !!a.is_system, icon: a.icon || null, blocked: blocked.has(a.package), blockable: isBlockable(a.package) }));
 }

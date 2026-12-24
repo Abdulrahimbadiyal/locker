@@ -13,10 +13,10 @@ export const CONTROLS = [
 export const termsVersion = () => process.env.TERMS_VERSION || '2026-11-28';
 
 // Plan + balance figures (all amounts in paise). Null when the device has no EMI plan.
-export function loanSummary(db, deviceId, now = new Date()) {
-  const plan = db.prepare('SELECT * FROM emi_plans WHERE device_id=?').get(deviceId);
+export async function loanSummary(db, deviceId, now = new Date()) {
+  const plan = await db.prepare('SELECT * FROM emi_plans WHERE device_id=?').get(deviceId);
   if (!plan) return null;
-  const insts = db.prepare('SELECT * FROM instalments WHERE plan_id=? ORDER BY seq').all(plan.id);
+  const insts = await db.prepare('SELECT * FROM instalments WHERE plan_id=? ORDER BY seq').all(plan.id);
   const unpaid = insts.filter(i => !i.paid_at);
   const overdue = unpaid.filter(i => isOverdue(i, now));
   const sum = (rows) => rows.reduce((s, i) => s + i.amount, 0);
@@ -35,8 +35,8 @@ export function loanSummary(db, deviceId, now = new Date()) {
 }
 
 // Latest acknowledgement the customer gave for this device, or null.
-export function getAcknowledgement(db, deviceId) {
-  const c = db.prepare('SELECT * FROM consents WHERE device_id=? AND agreed=1 ORDER BY id DESC').get(deviceId);
+export async function getAcknowledgement(db, deviceId) {
+  const c = await db.prepare('SELECT * FROM consents WHERE device_id=? AND agreed=1 ORDER BY id DESC').get(deviceId);
   if (!c) return null;
   let detail = {};
   try { detail = JSON.parse(c.ack_json || '{}') || {}; } catch { detail = {}; }

@@ -1,4 +1,5 @@
 import express from 'express';
+import 'express-async-errors'; // route/middleware promise rejections flow to the error handler
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import path from 'node:path';
@@ -16,9 +17,9 @@ export function createApp(db) {
   app.use(express.json({ limit: '25mb' }));
   app.use(cookieParser());
 
-  app.post('/api/admin/login', (req, res) => {
+  app.post('/api/admin/login', async (req, res) => {
     const { email, password } = req.body || {};
-    const admin = db.prepare('SELECT * FROM admins WHERE email=?').get(email);
+    const admin = await db.prepare('SELECT * FROM admins WHERE email=?').get(email);
     if (!admin || !bcrypt.compareSync(password || '', admin.password_hash)) {
       return res.status(401).json({ error: 'invalid credentials' });
     }
@@ -86,6 +87,13 @@ export function createApp(db) {
     ? res.set('Cache-Control', 'no-cache').sendFile(path.join(spa, 'control.html')) : res.redirect('/admin/')));
   app.use('/admin', express.static(spa, { redirect: false, setHeaders: noCacheHtml }));
   app.get('/admin/*', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(path.join(spa, 'index.html')));
+
+  // JSON error handler: async route/middleware rejections land here (via express-async-errors).
+  app.use((err, req, res, next) => {
+    console.error('[error]', err && err.stack ? err.stack : err);
+    if (res.headersSent) return next(err);
+    res.status(err.status || 500).json({ error: err.message || 'server error' });
+  });
 
   app.locals.db = db;
   return app;

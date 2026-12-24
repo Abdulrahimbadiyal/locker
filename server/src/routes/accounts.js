@@ -32,12 +32,12 @@ export function accountRoutes(r, db, { ownDeviceOr }) {
   });
 
   // Customer + phone + EMI plan + activation code in one step.
-  r.post('/accounts', requireCapability('create_device'), requireCapability('create_plan'), (req, res) => {
+  r.post('/accounts', requireCapability('create_device'), requireCapability('create_plan'), async (req, res) => {
     const { customer = {}, device = {}, plan = {}, lockMessage, contactNumber } = req.body || {};
     const scope = scopeRetailer(req);
     const retailerId = scope ?? req.body?.retailerId;
     if (scope === -1) return res.status(403).json({ error: 'no retailer' });
-    const retailer = Number.isInteger(retailerId) ? db.prepare('SELECT * FROM retailers WHERE id=?').get(retailerId) : null;
+    const retailer = Number.isInteger(retailerId) ? await db.prepare('SELECT * FROM retailers WHERE id=?').get(retailerId) : null;
     if (!retailer) return res.status(400).json({ error: 'valid retailerId required' });
     const name = typeof customer.name === 'string' ? customer.name.trim() : '';
     const phone = String(customer.phone || '').replace(/[\s-]+/g, '');
@@ -54,7 +54,7 @@ export function accountRoutes(r, db, { ownDeviceOr }) {
       if (!validAadhaar(aadhaar)) return res.status(400).json({ error: 'Aadhaar must be 12 digits' });
     }
     if (!validImei(imei)) return res.status(400).json({ error: 'IMEI must be 15 digits' });
-    if (db.prepare('SELECT id FROM devices WHERE imei=? AND released_at IS NULL').get(imei)) {
+    if (await db.prepare('SELECT id FROM devices WHERE imei=? AND released_at IS NULL').get(imei)) {
       return res.status(409).json({ error: 'a device with this IMEI is already registered' });
     }
     let q = null;
@@ -65,49 +65,50 @@ export function accountRoutes(r, db, { ownDeviceOr }) {
     // Super admins mint the activation code; a store uses one it was issued.
     let key = null;
     if (req.admin.role !== 'super') {
-      key = db.prepare("SELECT * FROM license_keys WHERE retailer_id=? AND status='assigned' AND device_id IS NULL ORDER BY id").get(retailer.id);
+      key = await db.prepare("SELECT * FROM license_keys WHERE retailer_id=? AND status='assigned' AND device_id IS NULL ORDER BY id").get(retailer.id);
       if (!key) return res.status(409).json({ error: 'no free activation code for this store: ask the super admin to issue one' });
     }
     const now = new Date().toISOString();
-    const out = db.transaction(() => {
+    const out = await db.transaction(async (tx) => {
       const code = key ? key.key : genKey();
-      if (!key) db.prepare('INSERT INTO license_keys(key,retailer_id,status,created_at) VALUES(?,?,?,?)').run(code, retailer.id, 'assigned', now);
-      const cust = db.prepare(`INSERT INTO customers(retailer_id,name,phone,address,pan_enc,pan_last4,aadhaar_enc,aadhaar_last4,created_by,created_at)
+      if (!key) await tx.prepare('INSERT INTO license_keys(`key`,retailer_id,status,created_at) VALUES(?,?,?,?)').run(code, retailer.id, 'assigned', now);
+      const cust = await tx.prepare(`INSERT INTO customers(retailer_id,name,phone,address,pan_enc,pan_last4,aadhaar_enc,aadhaar_last4,created_by,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?)`).run(retailer.id, name, phone, String(customer.address || '').trim().slice(0, 300) || null,
         pan ? seal(pan) : null, pan ? pan.slice(-4) : null,
         aadhaar ? seal(aadhaar) : null, aadhaar ? aadhaar.slice(-4) : null, req.admin.id, now);
       const serviceType = isTracker ? 'tracker' : 'emi';
-      const dev = db.prepare(`INSERT INTO devices(retailer_id,customer_id,imei,model,phone_number,status,lock_message,contact_number,service_type)
+      const dev = await tx.prepare(`INSERT INTO devices(retailer_id,customer_id,imei,model,phone_number,status,lock_message,contact_number,service_type)
         VALUES(?,?,?,?,?,'unlocked',?,?,?)`).run(retailer.id, cust.lastInsertRowid, imei, String(device.model || '').trim().slice(0, 80) || 'Phone', phone,
         (typeof lockMessage === 'string' && lockMessage.trim()) || 'Please clear your overdue EMI to unlock.',
         (typeof contactNumber === 'string' && contactNumber.trim()) || retailer.phone || null, serviceType);
-      db.prepare('UPDATE license_keys SET device_id=? WHERE key=?').run(dev.lastInsertRowid, code);
-      if (!isTracker && q) insertPlan(db, dev.lastInsertRowid, q);
+      await tx.prepare('UPDATE license_keys SET device_id=? WHERE `key`=?').run(dev.lastInsertRowid, code);
+      if (!isTracker && q) await insertPlan(tx, dev.lastInsertRowid, q);
       // Which controls this device is allowed. Tracker is always location/anti-theft only;
       // EMI uses whatever the admin chose on the add-device form.
       if (isTracker) {
-        setControls(db, dev.lastInsertRowid, { lock: false, apps: false, camera: false, location: true });
+        await setControls(tx, dev.lastInsertRowid, { lock: false, apps: false, camera: false, location: true });
       } else if (device.controls && typeof device.controls === 'object' && !Array.isArray(device.controls)) {
-        setControls(db, dev.lastInsertRowid, device.controls);
+        await setControls(tx, dev.lastInsertRowid, device.controls);
       }
       return { customerId: Number(cust.lastInsertRowid), deviceId: Number(dev.lastInsertRowid), enrolCode: code };
-    })();
-    logEvent(db, { deviceId: out.deviceId, actor: `admin:${req.admin.id}`, kind: 'account_created', detail: { customerId: out.customerId } });
+    });
+    await logEvent(db, { deviceId: out.deviceId, actor: `admin:${req.admin.id}`, kind: 'account_created', detail: { customerId: out.customerId } });
     res.status(201).json({ ...out, quote: q });
   });
 
-  const customerView = (c, now) => {
-    const devs = db.prepare('SELECT * FROM devices WHERE customer_id=? ORDER BY id').all(c.id).map(d => {
-      const loan = loanSummary(db, d.id, now);
-      const ack = getAcknowledgement(db, d.id);
-      const key = d.device_token_hash ? null : db.prepare("SELECT key FROM license_keys WHERE device_id=? AND status!='activated'").get(d.id);
+  const customerView = async (c, now) => {
+    const devs = await Promise.all((await db.prepare('SELECT * FROM devices WHERE customer_id=? ORDER BY id').all(c.id)).map(async d => {
+      const loan = await loanSummary(db, d.id, now);
+      const ack = await getAcknowledgement(db, d.id);
+      const key = d.device_token_hash ? null : await db.prepare("SELECT `key` FROM license_keys WHERE device_id=? AND status!='activated'").get(d.id);
       return { id: d.id, model: d.model, imei: d.imei, locked: d.status === 'locked', enrolled: !!d.device_token_hash,
         released: !!d.released_at, deviceOwner: !!d.device_owner, acknowledgedAt: ack?.agreedAt || null,
         enrolCode: key?.key || null, status: loanStatus(d, loan), loan };
-    });
+    }));
     const sum = (f) => devs.reduce((s, d) => s + (d.loan ? f(d.loan) : 0), 0);
+    const retailer = await db.prepare('SELECT name FROM retailers WHERE id=?').get(c.retailer_id);
     return { id: c.id, name: c.name, phone: c.phone, address: c.address, retailerId: c.retailer_id,
-      retailerName: db.prepare('SELECT name FROM retailers WHERE id=?').get(c.retailer_id)?.name || null,
+      retailerName: retailer?.name || null,
       pan: maskPan(c.pan_last4), aadhaar: maskAadhaar(c.aadhaar_last4), createdAt: c.created_at,
       status: devs.map(d => d.status).sort((a, b) => RANK.indexOf(a) - RANK.indexOf(b))[0] || 'pending',
       devices: devs,
@@ -118,12 +119,12 @@ export function accountRoutes(r, db, { ownDeviceOr }) {
   };
 
   // ?status=active|default|suspended|closed|pending  ?q=name, phone or IMEI
-  r.get('/customers', (req, res) => {
+  r.get('/customers', async (req, res) => {
     const scope = scopeRetailer(req), now = new Date();
     const rows = scope
-      ? db.prepare('SELECT * FROM customers WHERE retailer_id=? ORDER BY id DESC').all(scope)
-      : db.prepare('SELECT * FROM customers ORDER BY id DESC').all();
-    const all = rows.map(c => customerView(c, now));
+      ? await db.prepare('SELECT * FROM customers WHERE retailer_id=? ORDER BY id DESC').all(scope)
+      : await db.prepare('SELECT * FROM customers ORDER BY id DESC').all();
+    const all = await Promise.all(rows.map(c => customerView(c, now)));
     const counts = Object.fromEntries(RANK.map(s => [s, all.filter(c => c.status === s).length]));
     const { status } = req.query;
     const q = String(req.query.q || '').trim().toLowerCase();
@@ -136,8 +137,8 @@ export function accountRoutes(r, db, { ownDeviceOr }) {
       customers: list });
   });
 
-  const ownCustomerOr = (req, res) => {
-    const c = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(req.params.id));
+  const ownCustomerOr = async (req, res) => {
+    const c = await db.prepare('SELECT * FROM customers WHERE id=?').get(Number(req.params.id));
     if (!c) { res.status(404).json({ error: 'no customer' }); return null; }
     const scope = scopeRetailer(req);
     if (scope && c.retailer_id !== scope) { res.status(403).json({ error: 'not yours' }); return null; }
@@ -145,12 +146,12 @@ export function accountRoutes(r, db, { ownDeviceOr }) {
   };
 
   // The customer with the EMI chart of each loan.
-  r.get('/customers/:id', (req, res) => {
-    const c = ownCustomerOr(req, res); if (!c) return;
-    const v = customerView(c, new Date());
+  r.get('/customers/:id', async (req, res) => {
+    const c = await ownCustomerOr(req, res); if (!c) return;
+    const v = await customerView(c, new Date());
     for (const d of v.devices) {
-      const plan = db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(d.id);
-      d.instalments = plan ? db.prepare('SELECT * FROM instalments WHERE plan_id=? ORDER BY seq').all(plan.id)
+      const plan = await db.prepare('SELECT id FROM emi_plans WHERE device_id=?').get(d.id);
+      d.instalments = plan ? (await db.prepare('SELECT * FROM instalments WHERE plan_id=? ORDER BY seq').all(plan.id))
         .map(i => ({ id: i.id, seq: i.seq, dueDate: i.due_date, amount: i.amount, principal: i.principal, interest: i.interest,
           paidAt: i.paid_at, overdue: !i.paid_at && new Date(i.due_date + 'T00:00:00Z') < new Date() })) : [];
     }
@@ -158,40 +159,40 @@ export function accountRoutes(r, db, { ownDeviceOr }) {
   });
 
   // Full PAN / Aadhaar: permissioned and written to the audit log every time.
-  r.get('/customers/:id/kyc', requireCapability('view_kyc'), (req, res) => {
-    const c = ownCustomerOr(req, res); if (!c) return;
-    logEvent(db, { actor: `admin:${req.admin.id}`, kind: 'kyc_viewed', detail: { customerId: c.id } });
+  r.get('/customers/:id/kyc', requireCapability('view_kyc'), async (req, res) => {
+    const c = await ownCustomerOr(req, res); if (!c) return;
+    await logEvent(db, { actor: `admin:${req.admin.id}`, kind: 'kyc_viewed', detail: { customerId: c.id } });
     res.json({ pan: c.pan_enc ? open(c.pan_enc) : null, aadhaar: c.aadhaar_enc ? open(c.aadhaar_enc) : null });
   });
 
   // Undo a wrongly ticked EMI.
-  r.post('/instalments/:id/unpay', (req, res) => {
-    const inst = db.prepare('SELECT * FROM instalments WHERE id=?').get(Number(req.params.id));
+  r.post('/instalments/:id/unpay', async (req, res) => {
+    const inst = await db.prepare('SELECT * FROM instalments WHERE id=?').get(Number(req.params.id));
     if (!inst) return res.status(404).json({ error: 'no instalment' });
-    const plan = db.prepare('SELECT * FROM emi_plans WHERE id=?').get(inst.plan_id);
-    const dev = ownDeviceOr(req, res, plan.device_id); if (!dev) return;
+    const plan = await db.prepare('SELECT * FROM emi_plans WHERE id=?').get(inst.plan_id);
+    const dev = await ownDeviceOr(req, res, plan.device_id); if (!dev) return;
     if (!can(req.admin.role, 'create_plan', req.admin.permissions)) return res.status(403).json({ error: 'forbidden' });
     if (!inst.paid_at) return res.status(409).json({ error: 'not marked received' });
-    db.prepare("UPDATE instalments SET paid_at=NULL, status='due' WHERE id=?").run(inst.id);
-    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'instalment_unpaid', detail: { instalmentId: inst.id } });
+    await db.prepare("UPDATE instalments SET paid_at=NULL, status='due' WHERE id=?").run(inst.id);
+    await logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'instalment_unpaid', detail: { instalmentId: inst.id } });
     res.json({ ok: true });
   });
 
   // Take the phone out of management: lift every control, then tell the client app to
   // drop Device Owner so it can be uninstalled. Nothing else removes the app.
-  r.post('/devices/:id/release', requireCapability('release_device'), (req, res) => {
-    const dev = ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
+  r.post('/devices/:id/release', requireCapability('release_device'), async (req, res) => {
+    const dev = await ownDeviceOr(req, res, Number(req.params.id)); if (!dev) return;
     if (dev.released_at) return res.status(409).json({ error: 'already released' });
     const now = new Date().toISOString();
     let commandId = null;
-    db.transaction(() => {
-      db.prepare('DELETE FROM blocked_apps WHERE device_id=?').run(dev.id);
-      db.prepare("UPDATE devices SET status='unlocked', camera_disabled=0, restrictions_json='{}', released_at=?, manual_unlock_at=? WHERE id=?").run(now, now, dev.id);
-      db.prepare("UPDATE commands SET status='acked', acked_at=?, result_json=? WHERE device_id=? AND status IN ('pending','sent')")
+    await db.transaction(async (tx) => {
+      await tx.prepare('DELETE FROM blocked_apps WHERE device_id=?').run(dev.id);
+      await tx.prepare("UPDATE devices SET status='unlocked', camera_disabled=0, restrictions_json='{}', released_at=?, manual_unlock_at=? WHERE id=?").run(now, now, dev.id);
+      await tx.prepare("UPDATE commands SET status='acked', acked_at=?, result_json=? WHERE device_id=? AND status IN ('pending','sent')")
         .run(now, JSON.stringify({ ok: false, detail: 'superseded by release' }), dev.id);
-      if (dev.device_token_hash) commandId = Number(enqueue(db, dev.id, 'RELEASE', {}));
-    })();
-    logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'released' });
+      if (dev.device_token_hash) commandId = Number(await enqueue(tx, dev.id, 'RELEASE', {}));
+    });
+    await logEvent(db, { deviceId: dev.id, actor: `admin:${req.admin.id}`, kind: 'released' });
     res.json({ ok: true, commandId, releasedAt: now });
   });
 }
