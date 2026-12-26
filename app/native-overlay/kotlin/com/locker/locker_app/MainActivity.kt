@@ -12,6 +12,7 @@ class MainActivity : FlutterActivity() {
   private var locked = false
   private lateinit var notifier: NotificationHelper
   private var channel: MethodChannel? = null
+  private val tracker by lazy { LockerForegroundService.isTracker(this) }
   private val RUNTIME_PERMS = listOf(
     "android.permission.ACCESS_FINE_LOCATION",
     "android.permission.READ_PHONE_STATE",
@@ -22,7 +23,7 @@ class MainActivity : FlutterActivity() {
     super.configureFlutterEngine(flutterEngine)
     controller = LockController(this)
     notifier = NotificationHelper(this)
-    requestRuntimePermissions()
+    if (!tracker) requestRuntimePermissions() // Safety Tracker explains each one first
     val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
     channel = ch
     ch.setMethodCallHandler { call, result ->
@@ -54,15 +55,22 @@ class MainActivity : FlutterActivity() {
         }
         "readSim" -> result.success(controller.readSim())
         "readLocation" -> result.success(controller.readLocation())
+        "installApk" -> {
+          val url = call.argument<String>("url") ?: ""
+          val token = call.argument<String>("token")
+          result.success(controller.installApk(url, token))
+        }
         "startSmsListener", "storeSmsSecret" -> {
           controller.storeSmsSecret(call.argument<String>("secret") ?: "")
           result.success(true)
         }
         "startBackgroundService" -> {
           LockerForegroundService.storeSessionAndStart(
-            this, call.argument<String>("base") ?: "", call.argument<String>("token") ?: "")
+            this, call.argument<String>("base") ?: "", call.argument<String>("token") ?: "",
+            call.argument<String>("sharedWith"))
           result.success(true)
         }
+        "stopBackgroundService" -> { LockerForegroundService.clearAndStop(this); result.success(true) }
         "offlineLockCheck" -> {
           val after = (call.argument<Number>("offlineLockAfter") ?: 0).toLong()
           result.success(controller.offlineLockCheck(after))

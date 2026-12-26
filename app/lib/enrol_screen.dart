@@ -41,6 +41,11 @@ class _EnrolScreenState extends State<EnrolScreen> {
     });
     try {
       final p = await _api().enrolPreview(code.text.trim());
+      if (p['serviceType'] == 'tracker') {
+        setState(() => error =
+            'This code is for the Safety Tracker app. Install Safety Tracker and enter it there.');
+        return;
+      }
       setState(() => preview = p);
     } catch (e) {
       setState(() => error = e is ApiException

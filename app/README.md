@@ -4,9 +4,8 @@ AppLocker EMI customer app (Flutter, Android). Package `com.locker.locker_app`.
 
 ## Build the release APK
 
-The server URL is compiled in with `API_BASE`. Without it the app defaults to
-`http://10.0.2.2:4000` (the Android emulator's view of your Mac), which real
-phones cannot reach.
+The server URL is compiled in with `API_BASE` (default `https://locker.jodiban.com`).
+For the Android emulator use `http://10.0.2.2:4000`.
 
 Requirements: Flutter (stable) and JDK 17+ (on this Mac, Homebrew `openjdk@21`).
 
@@ -14,11 +13,16 @@ Requirements: Flutter (stable) and JDK 17+ (on this Mac, Homebrew `openjdk@21`).
 cd app
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 flutter clean
-flutter build apk --release \
-  --dart-define=API_BASE=https://locker.orbit-group.online
+# EMI phones: app-locker-release.apk, published as locker-client.apk
+flutter build apk --release --flavor locker
+# Safety Tracker (location only): app-tracker-release.apk, published as safety-tracker.apk
+flutter build apk --release --flavor tracker
 ```
 
-Output: `build/app/outputs/flutter-apk/app-release.apk` (~53 MB, universal: installs on every Android phone).
+The default server is `https://locker.jodiban.com`; add `--dart-define=API_BASE=https://…` for another one.
+Publish by copying the APKs and `version.json` to `~/domains/locker.jodiban.com/app-downloads/` on Hostinger.
+
+Output: `build/app/outputs/flutter-apk/app-locker-release.apk` (~53 MB, universal: installs on every Android phone).
 Do not limit `--target-platform` for the published APK: an arm64-only build
 fails to install or crashes on 32-bit phones. Size by target:
 
@@ -31,7 +35,7 @@ fails to install or crashes on 32-bit phones. Size by target:
 Check the URL made it in:
 
 ```bash
-unzip -p build/app/outputs/flutter-apk/app-release.apk lib/arm64-v8a/libapp.so | strings | grep orbit-group
+unzip -p build/app/outputs/flutter-apk/app-locker-release.apk lib/arm64-v8a/libapp.so | strings | grep orbit-group
 ```
 
 Build **release**, not debug: a debug APK is ~156 MB, runs slowly and keeps the
@@ -43,7 +47,7 @@ The server serves `server/public/downloads/` at
 https://locker.orbit-group.online/downloads (APKs are git-ignored).
 
 ```bash
-cp app/build/app/outputs/flutter-apk/app-release.apk server/public/downloads/lockerapp.apk
+cp app/build/app/outputs/flutter-apk/app-locker-release.apk server/public/downloads/lockerapp.apk
 SSH_TARGET=ubuntu@3.25.107.155 ./deploy-locker.sh
 ```
 

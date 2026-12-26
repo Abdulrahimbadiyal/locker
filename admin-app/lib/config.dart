@@ -2,7 +2,7 @@
 // Override for local testing with --dart-define=API_BASE=http://10.0.2.2:4000
 const String apiBase = String.fromEnvironment(
   'API_BASE',
-  defaultValue: 'https://applock.orbit-group.online',
+  defaultValue: 'https://locker.jodiban.com',
 );
 const String appVersion = '1.4.5';
 // Must match versionCode in pubspec.yaml (version: 1.4.1+6). Used to detect updates.

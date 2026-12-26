@@ -46,6 +46,20 @@ class LockBridge {
     } catch (_) {/* best effort */}
   }
 
+  // Safety Tracker: `sharedWith` is named in the always-visible notification.
+  Future<void> startTracking(String base, String token, String sharedWith) async {
+    try {
+      await _ch.invokeMethod('startBackgroundService',
+          {'base': base, 'token': token, 'sharedWith': sharedWith});
+    } catch (_) {/* best effort */}
+  }
+
+  Future<void> stopTracking() async {
+    try {
+      await _ch.invokeMethod('stopBackgroundService');
+    } catch (_) {/* best effort */}
+  }
+
   Future<void> lock(String message) =>
       _ch.invokeMethod('lock', {'message': message});
   Future<void> unlock() => _ch.invokeMethod('unlock');

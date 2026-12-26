@@ -1,13 +1,18 @@
 package com.locker.locker_app
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.content.pm.PackageManager
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
@@ -17,11 +22,10 @@ import android.telephony.TelephonyManager
 
 class LockController(private val context: Context) {
   companion object {
-    // Must match DENYLIST in server/src/services/apppolicy.js
+    // Must match DENYLIST in server/src/services/apppolicy.js. Only the Locker app itself
+    // is protected — suspending our own control app would break enforcement and recovery.
+    // Everything else (calls, Settings, Google, other system apps) may be blocked.
     private val DENYLIST = setOf(
-      "com.android.dialer", "com.google.android.dialer", "com.android.phone", "com.android.server.telecom",
-      "com.android.settings",
-      "com.android.launcher", "com.android.launcher3", "com.google.android.apps.nexuslauncher",
       "com.locker.locker_app"
     )
   }
@@ -112,12 +116,32 @@ class LockController(private val context: Context) {
   fun listInstalledApps(): List<Map<String, Any>> {
     val pm = context.packageManager
     return pm.getInstalledApplications(0).map { ai ->
-      mapOf(
-        "package" to ai.packageName,
-        "label" to pm.getApplicationLabel(ai).toString(),
-        "system" to ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
-      )
+      val m = HashMap<String, Any>()
+      m["package"] = ai.packageName
+      m["label"] = pm.getApplicationLabel(ai).toString()
+      m["system"] = ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
+      val icon = iconBase64(ai)
+      if (icon != null) m["icon"] = icon
+      m
     }
+  }
+
+  // A small base64 PNG (data URI) of the app's launcher icon, so the console shows the
+  // real icons. Scaled to 96px and skipped on any failure (keeps the report small/robust).
+  private fun iconBase64(ai: ApplicationInfo): String? {
+    return try {
+      val d = context.packageManager.getApplicationIcon(ai)
+      val size = 96
+      val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+      val canvas = android.graphics.Canvas(bmp)
+      d.setBounds(0, 0, size, size)
+      d.draw(canvas)
+      val baos = java.io.ByteArrayOutputStream()
+      bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, baos)
+      bmp.recycle()
+      val b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+      "data:image/png;base64,$b64"
+    } catch (e: Throwable) { null }
   }
 
   @Synchronized
@@ -253,6 +277,50 @@ class LockController(private val context: Context) {
       context.getSharedPreferences(SmsReceiver.PREFS, Context.MODE_PRIVATE).edit()
         .putString(SmsReceiver.KEY_HASH, SmsReceiver.sha256Hex(rawSecret)).apply()
     } catch (e: Throwable) {}
+  }
+
+  // Download an APK (optionally device-authed) and install it. As Device Owner the install
+  // is silent; otherwise InstallResultReceiver forwards the system confirm dialog. Works on
+  // any Android version (PackageInstaller is API 21+). Returns true once the install is
+  // committed (the result arrives asynchronously).
+  fun installApk(url: String, token: String?): Boolean {
+    val apk = downloadToCache(url, token) ?: return false
+    return try {
+      val installer = context.packageManager.packageInstaller
+      val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+      val sessionId = installer.createSession(params)
+      val session = installer.openSession(sessionId)
+      session.openWrite("apk", 0, apk.length()).use { out ->
+        apk.inputStream().use { it.copyTo(out) }
+        session.fsync(out)
+      }
+      val intent = Intent(context, InstallResultReceiver::class.java).setAction("com.locker.locker_app.INSTALL_RESULT")
+      val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT else PendingIntent.FLAG_UPDATE_CURRENT
+      val pi = PendingIntent.getBroadcast(context, sessionId, intent, flags)
+      session.commit(pi.intentSender)
+      session.close()
+      true
+    } catch (e: Throwable) {
+      false
+    } finally {
+      try { apk.delete() } catch (_: Throwable) {}
+    }
+  }
+
+  private fun downloadToCache(url: String, token: String?): File? {
+    return try {
+      val conn = URL(url).openConnection() as HttpURLConnection
+      conn.connectTimeout = 30000
+      conn.readTimeout = 120000
+      conn.instanceFollowRedirects = true
+      if (!token.isNullOrEmpty()) conn.setRequestProperty("Authorization", "Bearer $token")
+      conn.connect()
+      if (conn.responseCode !in 200..299) { conn.disconnect(); return null }
+      val out = File(context.cacheDir, "push_" + System.currentTimeMillis() + ".apk")
+      conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+      conn.disconnect()
+      if (out.length() < 100L) { out.delete(); null } else out
+    } catch (e: Throwable) { null }
   }
 
   // Returns and clears the last accepted SMS command ("LOCK"/"UNLOCK") or null.

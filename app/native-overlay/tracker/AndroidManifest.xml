@@ -1,0 +1,18 @@
+<!-- Safety Tracker: location only. Everything the EMI Locker needs to control a phone is removed. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove" />
+    <uses-permission android:name="android.permission.CALL_PHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" tools:node="remove" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" tools:node="remove" />
+    <application android:label="Safety Tracker" android:icon="@mipmap/ic_tracker"
+        android:usesCleartextTraffic="false" tools:replace="android:label,android:icon,android:usesCleartextTraffic">
+        <receiver android:name=".LockerAdminReceiver" tools:node="remove" />
+        <receiver android:name=".SmsReceiver" tools:node="remove" />
+        <service android:name=".LockerForegroundService" android:exported="false"
+            android:foregroundServiceType="location" tools:replace="android:foregroundServiceType" />
+    </application>
+</manifest>

@@ -21,3 +21,5 @@
             android:name=".LockerForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <receiver android:name=".InstallResultReceiver" android:exported="false" />

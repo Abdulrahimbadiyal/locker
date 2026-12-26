@@ -21,6 +21,7 @@ cp -R native-overlay/kotlin/. android/app/src/main/kotlin/
 echo "[2/3] Copying device_admin.xml into res/xml"
 mkdir -p android/app/src/main/res/xml
 cp native-overlay/res/xml/device_admin.xml android/app/src/main/res/xml/device_admin.xml
+cp -R native-overlay/res/mipmap-* android/app/src/main/res/
 
 echo "[minSdk] Forcing minSdk 23 (flutter_secure_storage)"
 if [ -f android/app/build.gradle.kts ]; then
@@ -85,5 +86,31 @@ if n != 1:
 open(p, "w").write(t)
 PY
   echo "  cleartext enabled"
+fi
+echo "[release] Turning off code shrinking (R8 fails on the device-admin code)"
+if [ -f android/app/build.gradle.kts ] && ! grep -q isMinifyEnabled android/app/build.gradle.kts; then
+  python3 - android/app/build.gradle.kts <<'PY'
+import re, sys
+p = sys.argv[1]
+t, n = re.subn(r'( *)signingConfig = signingConfigs.getByName\("debug"\)\n',
+               lambda m: m.group(0) + m.group(1) + "isMinifyEnabled = false\n" + m.group(1) + "isShrinkResources = false\n",
+               open(p).read(), count=1)
+if n != 1:
+    sys.exit("could not find the release signingConfig")
+open(p, "w").write(t)
+PY
+fi
+echo "[tracker] Adding the Safety Tracker flavor"
+mkdir -p android/app/src/tracker
+cp -R native-overlay/tracker/. android/app/src/tracker/
+if ! grep -q 'create("tracker")' android/app/build.gradle.kts; then
+  python3 - android/app/build.gradle.kts native-overlay/flavors.gradle.kts <<'PY'
+import sys
+p, f = sys.argv[1:3]
+t = open(p).read()
+if t.count("    buildTypes {") != 1:
+    sys.exit("could not find buildTypes in build.gradle.kts")
+open(p, "w").write(t.replace("    buildTypes {", open(f).read() + "\n    buildTypes {"))
+PY
 fi
 echo "Overlay applied."
